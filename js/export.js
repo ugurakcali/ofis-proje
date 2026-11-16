@@ -524,6 +524,7 @@ function buildExportMenuPopover() {
     el.id = 'export-menu-popover';
     el.className = 'card-menu-popover export-menu-popover';
     el.addEventListener('mousedown', e => e.stopPropagation());
+    el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
     document.body.appendChild(el);
 }
 
@@ -569,19 +570,7 @@ function toggleExportMenu(btnEl, event) {
         </button>
     `;
 
-    const rect = btnEl.getBoundingClientRect();
-    popover.classList.add('show');
-    popover.style.visibility = 'hidden';
-    const pw = popover.offsetWidth || 230;
-    const ph = popover.offsetHeight || 180;
-    let top = rect.bottom + 6;
-    let left = rect.left;
-    if (top + ph > window.innerHeight - 10) top = rect.top - ph - 6;
-    if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
-    if (left < 10) left = 10;
-    popover.style.top = `${top}px`;
-    popover.style.left = `${left}px`;
-    popover.style.visibility = 'visible';
+    positionFloatingPopover(popover, btnEl, 230, 180);
 }
 
 function closeExportMenu() {
@@ -589,10 +578,12 @@ function closeExportMenu() {
     if (popover) popover.classList.remove('show');
 }
 
-window.addEventListener('mousedown', (e) => {
-    const popover = document.getElementById('export-menu-popover');
-    if (popover && popover.classList.contains('show') && !e.target.closest('#export-menu-popover') && !e.target.closest('.export-btn')) {
-        closeExportMenu();
-    }
+['mousedown', 'touchstart'].forEach(evtName => {
+    window.addEventListener(evtName, (e) => {
+        const popover = document.getElementById('export-menu-popover');
+        if (popover && popover.classList.contains('show') && !e.target.closest('#export-menu-popover') && !e.target.closest('.export-btn')) {
+            closeExportMenu();
+        }
+    }, evtName === 'touchstart' ? { passive: true } : false);
 });
 

@@ -859,6 +859,7 @@ function initProjects() {
             };
             el.appendChild(clearBtn);
             el.addEventListener('mousedown', e => e.stopPropagation());
+            el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
             document.body.appendChild(el);
         }
 
@@ -872,19 +873,7 @@ function initProjects() {
             }
             emojiPickerTargetIndex = index;
             emojiPickerContextEl = btnEl;
-            const rect = btnEl.getBoundingClientRect();
-            popover.classList.add('show');
-            popover.style.visibility = 'hidden';
-            const pw = 280;
-            const ph = popover.offsetHeight || 290;
-            let top = rect.bottom + 6;
-            let left = rect.left;
-            if (top + ph > window.innerHeight - 10) top = rect.top - ph - 6;
-            if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
-            if (left < 10) left = 10;
-            popover.style.top = `${top}px`;
-            popover.style.left = `${left}px`;
-            popover.style.visibility = 'visible';
+            positionFloatingPopover(popover, btnEl, 280, 290);
         }
 
         function closeEmojiPicker() {
@@ -894,11 +883,13 @@ function initProjects() {
             emojiPickerContextEl = null;
         }
 
-        window.addEventListener('mousedown', (e) => {
-            const popover = document.getElementById('emoji-picker-popover');
-            if (popover && popover.classList.contains('show') && !e.target.closest('#emoji-picker-popover') && !e.target.closest('.btn-task-emoji')) {
-                closeEmojiPicker();
-            }
+        ['mousedown', 'touchstart'].forEach(evtName => {
+            window.addEventListener(evtName, (e) => {
+                const popover = document.getElementById('emoji-picker-popover');
+                if (popover && popover.classList.contains('show') && !e.target.closest('#emoji-picker-popover') && !e.target.closest('.btn-task-emoji')) {
+                    closeEmojiPicker();
+                }
+            }, evtName === 'touchstart' ? { passive: true } : false);
         });
 
         function pickTaskEmoji(index, emoji, contextEl) {
@@ -1162,6 +1153,7 @@ function initProjects() {
             el.id = 'folder-menu-popover';
             el.className = 'card-menu-popover';
             el.addEventListener('mousedown', e => e.stopPropagation());
+            el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
             document.body.appendChild(el);
         }
 
@@ -1198,19 +1190,7 @@ function initProjects() {
                     Klasörü Sil
                 </button>
             `;
-            const rect = btnEl.getBoundingClientRect();
-            popover.classList.add('show');
-            popover.style.visibility = 'hidden';
-            const pw = popover.offsetWidth || 210;
-            const ph = popover.offsetHeight || 190;
-            let top = rect.bottom + 6;
-            let left = rect.left;
-            if (top + ph > window.innerHeight - 10) top = rect.top - ph - 6;
-            if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
-            if (left < 10) left = 10;
-            popover.style.top = `${top}px`;
-            popover.style.left = `${left}px`;
-            popover.style.visibility = 'visible';
+            positionFloatingPopover(popover, btnEl, 210, 190);
         }
 
         function closeFolderMenu() {
@@ -1219,11 +1199,13 @@ function initProjects() {
             activeMenuFolder = null;
         }
 
-        window.addEventListener('mousedown', (e) => {
-            const popover = document.getElementById('folder-menu-popover');
-            if (popover && popover.classList.contains('show') && !e.target.closest('#folder-menu-popover') && !e.target.closest('.folder-card-menu-btn')) {
-                closeFolderMenu();
-            }
+        ['mousedown', 'touchstart'].forEach(evtName => {
+            window.addEventListener(evtName, (e) => {
+                const popover = document.getElementById('folder-menu-popover');
+                if (popover && popover.classList.contains('show') && !e.target.closest('#folder-menu-popover') && !e.target.closest('.folder-card-menu-btn')) {
+                    closeFolderMenu();
+                }
+            }, evtName === 'touchstart' ? { passive: true } : false);
         });
 
         function updateFolderDatalist() {
@@ -1331,19 +1313,7 @@ function initProjects() {
                 </button>
             `;
 
-            const rect = btnEl.getBoundingClientRect();
-            popover.classList.add('show');
-            popover.style.visibility = 'hidden';
-            const pw = popover.offsetWidth || 210;
-            const ph = popover.offsetHeight || 230;
-            let top = rect.bottom + 6;
-            let left = rect.left;
-            if (top + ph > window.innerHeight - 10) top = rect.top - ph - 6;
-            if (left + pw > window.innerWidth - 10) left = window.innerWidth - pw - 10;
-            if (left < 10) left = 10;
-            popover.style.top = `${top}px`;
-            popover.style.left = `${left}px`;
-            popover.style.visibility = 'visible';
+            positionFloatingPopover(popover, btnEl, 210, 250);
         }
 
         function closeCardMenu() {
@@ -1353,11 +1323,13 @@ function initProjects() {
             cardMenuTargetId = null;
         }
 
-        window.addEventListener('mousedown', (e) => {
-            const popover = document.getElementById('card-menu-popover');
-            if (popover && popover.classList.contains('show') && !e.target.closest('#card-menu-popover') && !e.target.closest('.card-menu-btn') && !e.target.closest('.note-card-menu-btn')) {
-                closeCardMenu();
-            }
+        ['mousedown', 'touchstart'].forEach(evtName => {
+            window.addEventListener(evtName, (e) => {
+                const popover = document.getElementById('card-menu-popover');
+                if (popover && popover.classList.contains('show') && !e.target.closest('#card-menu-popover') && !e.target.closest('.card-menu-btn') && !e.target.closest('.note-card-menu-btn')) {
+                    closeCardMenu();
+                }
+            }, evtName === 'touchstart' ? { passive: true } : false);
         });
 
         function cardMenuGetItem() {

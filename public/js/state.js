@@ -767,3 +767,34 @@ function renderTaskIcon(iconKey) {
     // Geriye dönük emoji uyumluluğu
     return `<span class="task-emoji-tag">${escapeHtml(iconKey)}</span>`;
 }
+
+/**
+ * Açılır menü ve popover kutularını masaüstü ile dar mobil ekran sınırlarına güvenli şekilde hizalar.
+ */
+function positionFloatingPopover(popover, anchorEl, fallbackW = 220, fallbackH = 220) {
+    if (!popover || !anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    popover.classList.add('show');
+    popover.style.visibility = 'hidden';
+
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+    const pw = Math.min(popover.offsetWidth || fallbackW, vw - 20);
+    const ph = Math.min(popover.offsetHeight || fallbackH, vh - 20);
+
+    let top = rect.bottom + 6;
+    let left = rect.left;
+
+    if (top + ph > vh - 10) {
+        const above = rect.top - ph - 6;
+        top = above >= 10 ? above : Math.max(10, vh - ph - 10);
+    }
+    if (top < 10) top = 10;
+
+    if (left + pw > vw - 10) left = vw - pw - 10;
+    if (left < 10) left = 10;
+
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+    popover.style.visibility = 'visible';
+}

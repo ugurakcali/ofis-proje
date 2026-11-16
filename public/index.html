@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Mimari Proje & Özel Görev Arşivi</title>
     
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
@@ -10,10 +10,10 @@
     <meta http-equiv="Expires" content="0">
     
     <!-- ANA STİL DOSYASI (CSS) -->
-    <link rel="stylesheet" href="css/style.css?v=2.4.0">
+    <link rel="stylesheet" href="css/style.css?v=2.5.0">
 
     <!-- CLOUDFLARE WORKERS (D1 + KV) BULUT YAPILANDIRMASI -->
-    <script src="cloud-config.js?v=2.4.0"></script>
+    <script src="cloud-config.js?v=2.5.0"></script>
 </head>
 <body>
     <canvas id="sparkle-canvas"></canvas>
@@ -175,12 +175,12 @@
             <div class="modal-header">
                 <div class="modal-header-top">
                     <input type="text" id="modal-title" class="modal-title-input" placeholder="Proje Adı...">
-                    <div style="display: flex; gap: 8px; align-items: center;">
-                        <button class="btn btn-close" onclick="undoAction()" title="Son işlemi geri al (Ctrl+Z)">
+                    <div class="modal-header-top-actions">
+                        <button class="btn btn-close modal-header-undo-redo" onclick="undoAction()" title="Son işlemi geri al (Ctrl+Z)">
                             <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
                             Geri Al
                         </button>
-                        <button class="btn btn-close" onclick="redoAction()" title="İşlemi yinele (Ctrl+Y)">
+                        <button class="btn btn-close modal-header-undo-redo" onclick="redoAction()" title="İşlemi yinele (Ctrl+Y)">
                             <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>
                             Yinele
                         </button>
@@ -192,11 +192,11 @@
                             <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                             TXT
                         </button>
-                        <button class="btn btn-close" onclick="popoutModalToPip()" title="Tüm Uygulamaların Üzerinde Sabitle (Always-on-Top PiP)">
+                        <button class="btn btn-close modal-pip-btn" onclick="popoutModalToPip()" title="Tüm Uygulamaların Üzerinde Sabitle (Always-on-Top PiP)">
                             <svg class="icon-svg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><rect x="11" y="9" width="9" height="7" rx="1" ry="1" fill="currentColor"></rect></svg>
                             Masaüstünde Tut (PiP)
                         </button>
-                        <button class="btn btn-close" onclick="saveAndCloseModal()">Kapat & Kaydet</button>
+                        <button class="btn btn-close modal-save-close-btn" onclick="saveAndCloseModal()">Kapat &amp; Kaydet</button>
                     </div>
                 </div>
                 <div class="folder-input-group">
@@ -252,8 +252,8 @@
                     <button class="btn btn-add" onclick="addNewTask()">Madde Ekle</button>
                 </div>
                 
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
-                    <div style="display: flex; align-items: center; gap: 10px;">
+                <div class="modal-footer-bottom">
+                    <div class="modal-footer-bottom-left">
                         <button class="btn-color-icon" onclick="toggleColorPicker()" title="240 Renk ve Spektrum Skalasını Aç">
                             <svg class="icon-svg" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.3-.1-.6-.3-.9-.4-.5-.4-1.2 0-1.7.4-.5 1.1-.7 1.7-.7h1.4c3.9 0 7-3.1 7-7 0-5.5-5.4-10-11.4-10z"/></svg>
                         </button>
@@ -405,14 +405,14 @@
 
 
     <!-- MODÜLER JAVASCRIPT MOTORLARI -->
-    <script src="js/state.js?v=2.4.0"></script>
-    <script src="js/effects.js?v=2.4.0"></script>
-    <script src="js/export.js?v=2.4.0"></script>
-    <script src="js/notes.js?v=2.4.0"></script>
-    <script src="js/projects.js?v=2.4.0"></script>
-    <script src="js/pip.js?v=2.4.0"></script>
-    <script src="js/highlighter.js?v=2.4.0"></script>
-    <script src="js/sync.js?v=2.4.0"></script>
-    <script src="js/app.js?v=2.4.0"></script>
+    <script src="js/state.js?v=2.5.0"></script>
+    <script src="js/effects.js?v=2.5.0"></script>
+    <script src="js/export.js?v=2.5.0"></script>
+    <script src="js/notes.js?v=2.5.0"></script>
+    <script src="js/projects.js?v=2.5.0"></script>
+    <script src="js/pip.js?v=2.5.0"></script>
+    <script src="js/highlighter.js?v=2.5.0"></script>
+    <script src="js/sync.js?v=2.5.0"></script>
+    <script src="js/app.js?v=2.5.0"></script>
 </body>
 </html>
