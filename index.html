@@ -10,11 +10,10 @@
     <meta http-equiv="Expires" content="0">
     
     <!-- ANA STİL DOSYASI (CSS) -->
-    <link rel="stylesheet" href="css/style.css?v=2.3.2">
+    <link rel="stylesheet" href="css/style.css?v=2.4.0">
 
-    <!-- SUPABASE CLOUD JS SDK & CONFIG -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="supabase-config.js?v=2.3.2"></script>
+    <!-- CLOUDFLARE WORKERS (D1 + KV) BULUT YAPILANDIRMASI -->
+    <script src="cloud-config.js?v=2.4.0"></script>
 </head>
 <body>
     <canvas id="sparkle-canvas"></canvas>
@@ -344,7 +343,7 @@
         </button>
     </div>
 
-    <!-- ORTAK AĞ VE SUPABASE BULUT SENKRONİZASYON MODALI -->
+    <!-- ORTAK AĞ VE CLOUDFLARE BULUT SENKRONİZASYON MODALI -->
     <div id="network-modal-overlay" class="modal-overlay-net" onclick="closeNetworkModal(event)">
         <div class="net-modal-box" onclick="event.stopPropagation()">
             <div class="net-modal-title">
@@ -353,32 +352,32 @@
             </div>
 
             <div class="net-tabs-header">
-                <button class="net-tab-btn active" id="tab-btn-supabase" onclick="switchNetTab('supabase')">☁️ Supabase Bulut (Önerilen)</button>
+                <button class="net-tab-btn active" id="tab-btn-cloud" onclick="switchNetTab('cloud')">☁️ Cloudflare Bulut (Önerilen)</button>
                 <button class="net-tab-btn" id="tab-btn-lan" onclick="switchNetTab('lan')">🏢 Yerel Ofis Ağı (LAN)</button>
             </div>
 
-            <!-- TAB 1: SUPABASE BULUT AYARLARI -->
-            <div id="net-tab-supabase-content" style="display:flex; flex-direction:column; gap:12px;">
+            <!-- TAB 1: CLOUDFLARE BULUT AYARLARI -->
+            <div id="net-tab-cloud-content" style="display:flex; flex-direction:column; gap:12px;">
                 <p style="font-size:0.85rem; opacity:0.85; line-height:1.45;">
-                    Supabase sayesinde açık bir ana bilgisayara gerek kalmadan, tüm ofis arkadaşlarınız (ve şantiyeden/mobilden) aynı veritabanına bağlanır ve değişiklikler anında canlı eşitlenir.
+                    <b>Cloudflare Workers + D1 + KV</b> altyapısı sayesinde açık bir ana bilgisayara gerek kalmadan tüm ofis arkadaşlarınız (ve şantiyeden/mobilden) aynı veritabanına bağlanır. Verileriniz uyku moduna düşmeden süresiz saklanır.
                 </p>
                 <div style="background:rgba(0,0,0,0.12); padding:10px 12px; border-radius:8px; border:1px solid var(--border-light); font-size:0.82rem;">
-                    <b>Durum:</b> <span id="supabase-status-indicator" style="font-weight:700;">Kontrol ediliyor...</span>
+                    <b>Durum:</b> <span id="cloud-status-indicator" style="font-weight:700;">Kontrol ediliyor...</span>
                 </div>
                 <div>
-                    <label style="font-size:0.8rem; font-weight:700; opacity:0.85;">Supabase Project URL:</label>
-                    <input type="text" id="supabase-url-input" class="net-input-field" placeholder="https://xxxxxxxxxxxxxxxxxxxx.supabase.co">
+                    <label style="font-size:0.8rem; font-weight:700; opacity:0.85;">Cloudflare Worker Adresi (URL):</label>
+                    <input type="text" id="cloud-url-input" class="net-input-field" placeholder="https://mimz-ofis-sync.mimz-ofis-sync.workers.dev">
                 </div>
                 <div>
-                    <label style="font-size:0.8rem; font-weight:700; opacity:0.85;">Supabase Anon Public API Key:</label>
-                    <input type="password" id="supabase-key-input" class="net-input-field" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...">
+                    <label style="font-size:0.8rem; font-weight:700; opacity:0.85;">Ofis Erişim Anahtarı (API Key):</label>
+                    <input type="password" id="cloud-key-input" class="net-input-field" placeholder="Ofis erişim anahtarı...">
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                    <button class="btn-main" style="padding:8px 14px; font-size:0.82rem;" onclick="saveAndConnectSupabase()">Buluta Bağlan &amp; Kaydet</button>
-                    <button class="btn-secondary" style="padding:8px 14px; font-size:0.82rem;" onclick="uploadLocalDataToSupabase()">Yerel Veriyi Supabase'e Yükle</button>
+                    <button class="btn-main" style="padding:8px 14px; font-size:0.82rem;" onclick="saveAndConnectCloud()">Buluta Bağlan &amp; Kaydet</button>
+                    <button class="btn-secondary" style="padding:8px 14px; font-size:0.82rem;" onclick="uploadLocalDataToCloud()">Yerel Veriyi Buluta Yükle</button>
                     <button class="btn-secondary" style="padding:8px 14px; font-size:0.82rem;" onclick="triggerJsonImport()" title="Eski bilgisayarınızdaki veya yedek aldığınız JSON dosyasını içeri aktarır">📥 JSON Yedeği Yükle</button>
                     <button class="btn-secondary" style="padding:8px 14px; font-size:0.82rem;" onclick="exportDatabaseJson()" title="Tüm mevcut projeleri ve notları JSON dosyası olarak bilgisayara indirir">📤 JSON Yedeği İndir</button>
-                    <button class="btn-close" style="padding:8px 12px; font-size:0.8rem;" onclick="disconnectSupabase()">Bağlantıyı Sıfırla</button>
+                    <button class="btn-close" style="padding:8px 12px; font-size:0.8rem;" onclick="disconnectCloud()">Bağlantıyı Sıfırla</button>
                 </div>
                 <input type="file" id="json-import-input" accept=".json" style="display:none;" onchange="handleJsonImport(event)">
             </div>
@@ -406,14 +405,14 @@
 
 
     <!-- MODÜLER JAVASCRIPT MOTORLARI -->
-    <script src="js/state.js?v=2.3.2"></script>
-    <script src="js/effects.js?v=2.3.2"></script>
-    <script src="js/export.js?v=2.3.2"></script>
-    <script src="js/notes.js?v=2.3.2"></script>
-    <script src="js/projects.js?v=2.3.2"></script>
-    <script src="js/pip.js?v=2.3.2"></script>
-    <script src="js/highlighter.js?v=2.3.2"></script>
-    <script src="js/sync.js?v=2.3.2"></script>
-    <script src="js/app.js?v=2.3.2"></script>
+    <script src="js/state.js?v=2.4.0"></script>
+    <script src="js/effects.js?v=2.4.0"></script>
+    <script src="js/export.js?v=2.4.0"></script>
+    <script src="js/notes.js?v=2.4.0"></script>
+    <script src="js/projects.js?v=2.4.0"></script>
+    <script src="js/pip.js?v=2.4.0"></script>
+    <script src="js/highlighter.js?v=2.4.0"></script>
+    <script src="js/sync.js?v=2.4.0"></script>
+    <script src="js/app.js?v=2.4.0"></script>
 </body>
 </html>

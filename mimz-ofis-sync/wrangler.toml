@@ -1,0 +1,15 @@
+name = "mimz-ofis-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+OFIS_API_KEY = "mimz-ofis-2026-sync-9f4a8c2e"
+
+[[d1_databases]]
+binding = "MIMZ_DB"
+database_name = "mimz-ofis-db"
+database_id = "06a4defd-a753-45f1-baf6-b7fdfec1f6e8"
+
+[[kv_namespaces]]
+binding = "MIMZ_KV"
+id = "ce1e626cad094e8fac146fb71d77f5bf"

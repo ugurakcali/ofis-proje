@@ -1,629 +1,694 @@
-/* ===== MİMZ OFİS - GERÇEK ZAMANLI AĞ & SUPABASE SENKRONİZASYONU ===== */
-        /* ==========================================================
-           ORTAK AĞ & SUPABASE BULUT SENKRONİZASYON MOTORU
-           ========================================================== */
-        const myClientId = 'usr_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
-        const isServerHosted = (window.location.protocol === 'http:' || window.location.protocol === 'https:');
-        let syncWs = null;
-        let syncSaveTimeout = null;
-        let isSyncConnected = false;
-        let serverInfo = null;
+/* ===== MİMZ OFİS - CLOUDFLARE WORKERS (D1 + KV) & YEREL AĞ SENKRONİZASYONU ===== */
+const myClientId = 'usr_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+const isGitHubPages = (typeof window !== 'undefined' && window.location && window.location.hostname.endsWith('github.io'));
+const isServerHosted = (window.location.protocol === 'http:' || window.location.protocol === 'https:') && !isGitHubPages;
 
-        let supabaseClient = null;
-        let supabaseChannel = null;
-        let isSupabaseActive = false;
+let syncWs = null;
+let syncSaveTimeout = null;
+let isSyncConnected = false;
+let serverInfo = null;
 
-        function updateNetworkBadge(status, text) {
-            const dot = document.getElementById('net-dot');
-            const label = document.getElementById('net-status-text');
-            if (dot) dot.className = 'net-dot ' + status;
-            if (label) label.textContent = text;
+// Cloudflare D1 + KV Senkronizasyon Durumu
+let isCloudActive = false;
+let cloudServerVersion = 0;
+let cloudPollTimeout = null;
+let isSavingToCloud = false;
+let pendingCloudSave = false;
+let lastLocalSaveAt = 0;
+let cloudListenersAttached = false;
+
+function updateNetworkBadge(status, text) {
+    const dot = document.getElementById('net-dot');
+    const label = document.getElementById('net-status-text');
+    if (dot) dot.className = 'net-dot ' + status;
+    if (label) label.textContent = text;
+}
+
+function switchNetTab(tab) {
+    const btnCloud = document.getElementById('tab-btn-cloud');
+    const btnLan = document.getElementById('tab-btn-lan');
+    const contentCloud = document.getElementById('net-tab-cloud-content');
+    const contentLan = document.getElementById('net-tab-lan-content');
+
+    if (tab === 'cloud') {
+        if (btnCloud) btnCloud.classList.add('active');
+        if (btnLan) btnLan.classList.remove('active');
+        if (contentCloud) contentCloud.style.display = 'flex';
+        if (contentLan) contentLan.style.display = 'none';
+    } else {
+        if (btnCloud) btnCloud.classList.remove('active');
+        if (btnLan) btnLan.classList.add('active');
+        if (contentCloud) contentCloud.style.display = 'none';
+        if (contentLan) contentLan.style.display = 'flex';
+    }
+}
+
+/* ===== CLOUDFLARE BULUT YÖNETİMİ ===== */
+function getCloudCredentials() {
+    let url = (localStorage.getItem('mimzCloudUrl') || '').trim();
+    let key = (localStorage.getItem('mimzCloudKey') || '').trim();
+    if ((!url || !key) && window.CLOUD_CONFIG) {
+        if (!url && window.CLOUD_CONFIG.workerUrl) url = window.CLOUD_CONFIG.workerUrl.trim();
+        if (!key && window.CLOUD_CONFIG.apiKey) key = window.CLOUD_CONFIG.apiKey.trim();
+    }
+    url = url.replace(/\/+$/, '');
+    return { url, key };
+}
+
+async function cloudRequest(path, options = {}) {
+    const { url, key } = getCloudCredentials();
+    if (!url) throw new Error('Cloudflare Worker URL tanımlı değil.');
+    const headers = {
+        'X-Client-Id': myClientId,
+        ...(key ? { 'X-Ofis-Key': key } : {}),
+        ...(options.headers || {}),
+    };
+    const res = await fetch(url + path, {
+        ...options,
+        headers,
+        cache: 'no-store',
+    });
+    const text = await res.text();
+    let data = {};
+    try {
+        data = text ? JSON.parse(text) : {};
+    } catch (e) {
+        throw new Error('Sunucu geçersiz yanıt döndürdü (HTTP ' + res.status + ').');
+    }
+    if (!res.ok || data.ok === false) {
+        throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+}
+
+function applyRemoteCloudState(data, showNotification = false) {
+    if (!data) return;
+    if (Array.isArray(data.projects)) {
+        projects = data.projects;
+        projects.forEach((p, idx) => {
+            const isDummy = p.tasks && p.tasks.length === 5 && p.tasks[0].text === 'KAT PLANLARINA SIVALAR';
+            if (isDummy && typeof createRuhsatProject === 'function') {
+                projects[idx] = createRuhsatProject(p.metadata);
+            }
+        });
+        localStorage.setItem('mimzProjects', JSON.stringify(projects));
+    }
+    if (Array.isArray(data.officeNotes)) {
+        officeNotes = data.officeNotes;
+        localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
+    }
+    if (Array.isArray(data.customFolders)) {
+        customFolders = data.customFolders.map(f => (f || '').trim()).filter(Boolean);
+        localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
+    }
+    if (typeof data.version === 'number') {
+        cloudServerVersion = data.version;
+    }
+
+    if (typeof extractAndRegisterKnownFolders === 'function') {
+        extractAndRegisterKnownFolders(false);
+    }
+    refreshAllViews();
+    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+
+    if (showNotification) {
+        showToast('Bulut: Ekip arkadaşınızın değişikliği eşitlendi.', 'info');
+    }
+}
+
+async function initCloudSync() {
+    const statusInd = document.getElementById('cloud-status-indicator');
+    const urlInput = document.getElementById('cloud-url-input');
+    const keyInput = document.getElementById('cloud-key-input');
+
+    const { url, key } = getCloudCredentials();
+    if (urlInput) urlInput.value = url;
+    if (keyInput) keyInput.value = key;
+
+    if (!url || !key) {
+        if (statusInd) {
+            statusInd.textContent = 'Bağlı Değil (Worker URL ve Anahtar girin)';
+            statusInd.style.color = '#ff9f43';
+        }
+        return false;
+    }
+
+    try {
+        if (statusInd) {
+            statusInd.textContent = 'Cloudflare D1/KV bağlanıyor...';
+            statusInd.style.color = '#70a1ff';
         }
 
-        function switchNetTab(tab) {
-            const btnSupabase = document.getElementById('tab-btn-supabase');
-            const btnLan = document.getElementById('tab-btn-lan');
-            const contentSupabase = document.getElementById('net-tab-supabase-content');
-            const contentLan = document.getElementById('net-tab-lan-content');
+        const data = await cloudRequest('/api/state');
+        const hasRemoteData =
+            (Array.isArray(data.projects) && data.projects.length > 0) ||
+            (Array.isArray(data.officeNotes) && data.officeNotes.length > 0);
 
-            if (tab === 'supabase') {
-                btnSupabase.classList.add('active');
-                btnLan.classList.remove('active');
-                contentSupabase.style.display = 'flex';
-                contentLan.style.display = 'none';
+        if (hasRemoteData) {
+            applyRemoteCloudState(data, false);
+        } else {
+            await uploadLocalDataToCloud(false);
+        }
+
+        isCloudActive = true;
+        updateNetworkBadge('online', '🟢 Cloudflare Bulut Canlı');
+        if (statusInd) {
+            statusInd.textContent = '🟢 Bağlı (Cloudflare D1 + KV · Canlı Eşitleniyor)';
+            statusInd.style.color = '#2ed573';
+        }
+
+        startCloudPolling();
+        return true;
+    } catch (err) {
+        console.error('Cloudflare bağlantı hatası:', err);
+        isCloudActive = false;
+        if (statusInd) {
+            statusInd.textContent = 'Bağlantı hatası: ' + err.message;
+            statusInd.style.color = '#ff4757';
+        }
+        updateNetworkBadge('offline', '🟠 Bulut Bağlantı Hatası (Tıklayın)');
+        return false;
+    }
+}
+
+function scheduleNextCloudPoll() {
+    if (cloudPollTimeout) clearTimeout(cloudPollTimeout);
+    if (!isCloudActive) return;
+    const intervalMs = document.visibilityState === 'visible' ? 4000 : 25000;
+    cloudPollTimeout = setTimeout(pollCloudChanges, intervalMs);
+}
+
+async function pollCloudChanges() {
+    if (!isCloudActive) return;
+    // Aktif yerel kaydetme sürerken uzak veriyi üzerine yazma
+    if (isSavingToCloud || pendingCloudSave || (Date.now() - lastLocalSaveAt < 1800)) {
+        scheduleNextCloudPoll();
+        return;
+    }
+    try {
+        const res = await cloudRequest('/api/state?since=' + encodeURIComponent(cloudServerVersion));
+        if (res.changed && typeof res.version === 'number' && res.version > cloudServerVersion) {
+            if (res.updatedBy && res.updatedBy === myClientId) {
+                cloudServerVersion = res.version;
             } else {
-                btnSupabase.classList.remove('active');
-                btnLan.classList.add('active');
-                contentSupabase.style.display = 'none';
-                contentLan.style.display = 'flex';
+                applyRemoteCloudState(res, true);
             }
         }
+        updateNetworkBadge('online', '🟢 Cloudflare Bulut Canlı');
+    } catch (err) {
+        console.warn('Cloudflare senkronizasyon kontrol uyarısı:', err.message);
+        updateNetworkBadge('offline', '🟠 Bulut Tekrar Deneniyor...');
+    }
+    scheduleNextCloudPoll();
+}
 
-        /* ===== SUPABASE BULUT YÖNETİMİ ===== */
-        function getSupabaseCredentials() {
-            let url = (localStorage.getItem('mimzSupabaseUrl') || '').trim();
-            let key = (localStorage.getItem('mimzSupabaseKey') || '').trim();
-            if ((!url || !key) && window.SUPABASE_CONFIG) {
-                if (!url && window.SUPABASE_CONFIG.url) url = window.SUPABASE_CONFIG.url.trim();
-                if (!key && window.SUPABASE_CONFIG.anonKey) key = window.SUPABASE_CONFIG.anonKey.trim();
+function startCloudPolling() {
+    if (!cloudListenersAttached) {
+        cloudListenersAttached = true;
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && isCloudActive) {
+                pollCloudChanges();
             }
-            return { url, key };
+        });
+        window.addEventListener('focus', () => {
+            if (isCloudActive) pollCloudChanges();
+        });
+    }
+    scheduleNextCloudPoll();
+}
+
+function stopCloudPolling() {
+    if (cloudPollTimeout) {
+        clearTimeout(cloudPollTimeout);
+        cloudPollTimeout = null;
+    }
+}
+
+async function saveAndConnectCloud() {
+    const urlInput = document.getElementById('cloud-url-input');
+    const keyInput = document.getElementById('cloud-key-input');
+    const url = (urlInput ? urlInput.value : '').trim().replace(/\/+$/, '');
+    const key = (keyInput ? keyInput.value : '').trim();
+
+    if (!url || !key) {
+        alert('Lütfen hem Cloudflare Worker Adresi hem de Ofis Erişim Anahtarı alanlarını doldurun.');
+        return;
+    }
+
+    localStorage.setItem('mimzCloudUrl', url);
+    localStorage.setItem('mimzCloudKey', key);
+    showToast('Bilgiler kaydedildi, Cloudflare bulutuna bağlanılıyor...', 'info');
+
+    const success = await initCloudSync();
+    if (success) {
+        showToast('✅ Cloudflare D1 + KV bulut veritabanına bağlandı!', 'info');
+    }
+}
+
+async function flushCloudSave(retryOnErr = true) {
+    if (!isCloudActive) return;
+    if (isSavingToCloud) {
+        pendingCloudSave = true;
+        return;
+    }
+
+    isSavingToCloud = true;
+    pendingCloudSave = false;
+    lastLocalSaveAt = Date.now();
+
+    try {
+        const res = await cloudRequest('/api/state', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                projects,
+                officeNotes,
+                customFolders,
+                clientId: myClientId,
+            }),
+        });
+        if (typeof res.version === 'number') {
+            cloudServerVersion = res.version;
+        }
+        updateNetworkBadge('online', '🟢 Cloudflare Bulut Canlı');
+    } catch (err) {
+        console.error('Cloudflare kaydetme hatası:', err.message);
+        updateNetworkBadge('offline', '🟠 Bulut Kayıt Bekliyor...');
+        if (retryOnErr) {
+            setTimeout(() => flushCloudSave(false), 3000);
+        }
+    } finally {
+        isSavingToCloud = false;
+        if (pendingCloudSave) {
+            flushCloudSave(true);
+        }
+    }
+}
+
+async function uploadLocalDataToCloud(showAlert = true) {
+    const { url, key } = getCloudCredentials();
+    if (!url || !key) {
+        alert('Önce Cloudflare Worker URL ve Anahtar bilgilerinizi kaydedip bağlanmalısınız.');
+        return;
+    }
+    if (showAlert && !confirm('Bu tarayıcıdaki mevcut yerel projeler, notlar ve klasörler Cloudflare bulut veritabanına yüklenecektir. Devam edilsin mi?')) return;
+
+    try {
+        const res = await cloudRequest('/api/state', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                projects,
+                officeNotes,
+                customFolders,
+                clientId: myClientId,
+                allowEmpty: true,
+            }),
+        });
+        if (typeof res.version === 'number') {
+            cloudServerVersion = res.version;
+        }
+        if (showAlert) {
+            showToast('✅ Yerel veriler ve klasörler Cloudflare bulutuna yüklendi!', 'info');
+        }
+    } catch (e) {
+        if (showAlert) alert('Yükleme hatası: ' + e.message);
+        else console.error('Cloudflare ilk yükleme hatası:', e.message);
+    }
+}
+
+function disconnectCloud() {
+    if (!confirm('Özel Cloudflare bağlantı bilgileri bu tarayıcıdan temizlenecek (varsayılan yapılandırma varsa tekrar bağlanır). Onaylıyor musunuz?')) return;
+    localStorage.removeItem('mimzCloudUrl');
+    localStorage.removeItem('mimzCloudKey');
+    stopCloudPolling();
+    isCloudActive = false;
+    cloudServerVersion = 0;
+
+    const urlInput = document.getElementById('cloud-url-input');
+    const keyInput = document.getElementById('cloud-key-input');
+    if (urlInput) urlInput.value = '';
+    if (keyInput) keyInput.value = '';
+
+    const statusInd = document.getElementById('cloud-status-indicator');
+    if (statusInd) {
+        statusInd.textContent = 'Bağlantı sıfırlandı.';
+        statusInd.style.color = '#ff9f43';
+    }
+    initSyncEngine();
+    showToast('Bulut bağlantısı sıfırlandı.');
+}
+
+/* ===== BİRLEŞİK DEĞİŞİKLİK BİLDİRİMİ ===== */
+function notifyServerStateChange() {
+    lastLocalSaveAt = Date.now();
+    if (syncSaveTimeout) clearTimeout(syncSaveTimeout);
+    syncSaveTimeout = setTimeout(() => {
+        if (isCloudActive) {
+            flushCloudSave(true);
         }
 
-        async function initSupabaseSync() {
-            const statusInd = document.getElementById('supabase-status-indicator');
-            const urlInput = document.getElementById('supabase-url-input');
-            const keyInput = document.getElementById('supabase-key-input');
-
-            const { url, key } = getSupabaseCredentials();
-            if (urlInput) urlInput.value = url;
-            if (keyInput) keyInput.value = key;
-
-            if (!url || !key) {
-                if (statusInd) {
-                    statusInd.textContent = 'Bağlı Değil (URL ve Key girin)';
-                    statusInd.style.color = '#ff9f43';
-                }
-                return false;
+        if (isServerHosted) {
+            const payload = { projects, officeNotes, customFolders };
+            if (syncWs && syncWs.readyState === WebSocket.OPEN) {
+                syncWs.send(JSON.stringify({
+                    type: 'SAVE_STATE',
+                    clientId: myClientId,
+                    data: payload
+                }));
+            } else if (serverInfo) {
+                fetch('/api/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        projects: projects,
+                        officeNotes: officeNotes,
+                        customFolders: customFolders,
+                        senderId: myClientId
+                    })
+                }).catch(() => {});
             }
+        }
+    }, 250);
+}
 
-            if (!window.supabase) {
-                console.warn('Supabase JS kütüphanesi yüklenemedi.');
-                if (statusInd) {
-                    statusInd.textContent = 'Supabase SDK yüklenemedi (İnternet bağlantınızı kontrol edin)';
-                    statusInd.style.color = '#ff4757';
-                }
-                return false;
-            }
+/* ===== SENKRONİZASYON MOTORU BAŞLATICI ===== */
+async function initSyncEngine() {
+    const cloudConnected = await initCloudSync();
+    if (cloudConnected) return;
 
-            try {
-                if (statusInd) {
-                    statusInd.textContent = 'Bağlanıyor...';
-                    statusInd.style.color = '#70a1ff';
-                }
-                supabaseClient = window.supabase.createClient(url, key);
+    if (isServerHosted) {
+        const hasNodeServer = await fetchServerInfo();
+        if (hasNodeServer) {
+            connectWebSocket();
+        }
+    } else if (!isCloudActive) {
+        updateNetworkBadge('local', 'Bulut / Ağ Ayarları (Tıklayın)');
+    }
+}
 
-                // İlk veriyi çek (Projeler ve Notlar)
-                const { data, error } = await supabaseClient
-                    .from('ofis_data')
-                    .select('*')
-                    .eq('id', 'main')
-                    .single();
+async function fetchServerInfo() {
+    try {
+        const r = await fetch('/api/info');
+        if (!r.ok) return false;
+        const data = await r.json();
+        serverInfo = data;
+        renderNetworkIpList();
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
 
-                if (error && error.code !== 'PGRST116') {
-                    console.warn('Supabase veri çekme uyarısı:', error.message);
-                }
+function connectWebSocket() {
+    const wsProto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const wsUrl = wsProto + window.location.host;
 
-                if (data && Array.isArray(data.projects) && data.projects.length > 0) {
-                    projects = data.projects;
-                    projects.forEach((p, idx) => {
-                        const isDummy = p.tasks && p.tasks.length === 5 && p.tasks[0].text === 'KAT PLANLARINA SIVALAR';
-                        if (isDummy && typeof createRuhsatProject === 'function') {
-                            projects[idx] = createRuhsatProject(p.metadata);
-                        }
-                    });
-                    officeNotes = Array.isArray(data.office_notes) ? data.office_notes : [];
-                    localStorage.setItem('mimzProjects', JSON.stringify(projects));
-                    localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
-                } else {
-                    await uploadLocalDataToSupabase(false);
-                }
+    updateNetworkBadge('offline', 'Ağa Bağlanıyor...');
 
-                // Buluttaki Özel Klasörleri çek
-                try {
-                    const { data: folderData } = await supabaseClient
-                        .from('ofis_data')
-                        .select('*')
-                        .eq('id', 'folders')
-                        .single();
+    try {
+        syncWs = new WebSocket(wsUrl);
+    } catch (e) {
+        updateNetworkBadge('offline', 'Bağlantı Hatası');
+        setTimeout(connectWebSocket, 3000);
+        return;
+    }
 
-                    if (folderData && Array.isArray(folderData.projects)) {
-                        folderData.projects.forEach(f => {
-                            const tr = (f || '').trim();
-                            if (tr && !customFolders.includes(tr)) customFolders.push(tr);
-                        });
+    syncWs.onopen = () => {
+        isSyncConnected = true;
+        syncWs.send(JSON.stringify({ type: 'IDENTIFY', clientId: myClientId }));
+        updateNetworkBadge('online', 'Ağda Canlı');
+    };
+
+    syncWs.onmessage = (event) => {
+        try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === 'INIT') {
+                if (msg.data && Array.isArray(msg.data.projects)) {
+                    checkLocalStorageMigration(msg.data);
+                    projects = msg.data.projects;
+                    officeNotes = Array.isArray(msg.data.officeNotes) ? msg.data.officeNotes : [];
+                    if (Array.isArray(msg.data.customFolders)) {
+                        customFolders = msg.data.customFolders;
                         localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
                     }
-                } catch (fErr) {
-                    console.warn('Supabase klasör çekme uyarısı:', fErr);
+                    localStorage.setItem('mimzProjects', JSON.stringify(projects));
+                    localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
+                    if (typeof extractAndRegisterKnownFolders === 'function') {
+                        extractAndRegisterKnownFolders(false);
+                    }
+                    refreshAllViews();
+                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
                 }
+            } else if (msg.type === 'REMOTE_UPDATE') {
+                if (msg.senderId === myClientId) return;
+                if (msg.data) {
+                    projects = msg.data.projects || [];
+                    officeNotes = msg.data.officeNotes || [];
+                    if (Array.isArray(msg.data.customFolders)) {
+                        customFolders = msg.data.customFolders;
+                        localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
+                    }
+                    localStorage.setItem('mimzProjects', JSON.stringify(projects));
+                    localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
+                    if (typeof extractAndRegisterKnownFolders === 'function') {
+                        extractAndRegisterKnownFolders(false);
+                    }
+                    refreshAllViews();
+                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+                    showToast('Ortak Çalışma: Ekip arkadaşınız değişiklik yaptı.', 'info');
+                }
+            } else if (msg.type === 'CLIENT_COUNT') {
+                if (msg.count > 1) {
+                    updateNetworkBadge('online', `Ağda Canlı (${msg.count} Kullanıcı)`);
+                } else {
+                    updateNetworkBadge('online', 'Ağda Canlı (1 Kullanıcı)');
+                }
+            }
+        } catch (err) {
+            console.error('Senkronizasyon hatası:', err);
+        }
+    };
 
+    syncWs.onclose = () => {
+        isSyncConnected = false;
+        updateNetworkBadge('offline', 'Bağlantı Kesildi (Yeniden deneniyor...)');
+        setTimeout(connectWebSocket, 3000);
+    };
+
+    syncWs.onerror = () => {
+        syncWs.close();
+    };
+}
+
+function checkLocalStorageMigration(serverData) {
+    try {
+        const localP = JSON.parse(localStorage.getItem('mimzProjects') || '[]');
+        const localN = JSON.parse(localStorage.getItem('mimzOfficeNotes') || '[]');
+        if (localP.length > 1 && serverData.projects.length <= 1) {
+            fetch('/api/migrate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ projects: localP, officeNotes: localN })
+            }).then(r => r.json()).then(res => {
+                if (res.success) {
+                    showToast('Önceki yerel verileriniz sunucuya aktarıldı!', 'info');
+                }
+            }).catch(() => {});
+        }
+    } catch (e) {}
+}
+
+function renderNetworkIpList() {
+    const list = document.getElementById('network-ip-list');
+    if (!list) return;
+    if (!isServerHosted || !serverInfo) {
+        list.innerHTML = `
+            <div style="background:rgba(255,165,0,0.15); border:1px solid rgba(255,165,0,0.3); padding:12px; border-radius:10px; font-size:0.88rem;">
+                ⚠️ <b>Şu anda yerel dosya (file://) veya GitHub Pages modundasınız.</b><br>
+                Ofisteki arkadaşlarınızla doğrudan internet üzerinden çalışmak için lütfen yukarıdaki <b>☁️ Cloudflare Bulut</b> sekmesini kullanın.
+            </div>
+        `;
+        return;
+    }
+
+    const port = (serverInfo && serverInfo.port) || window.location.port || 3000;
+    const ips = (serverInfo && serverInfo.ips) || [];
+    let html = '';
+
+    html += `
+        <div class="net-ip-box">
+            <div>
+                <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">BU BİLGİSAYAR</div>
+                <div class="net-ip-text">http://localhost:${port}</div>
+            </div>
+            <button class="btn-copy" onclick="copyToClipboard('http://localhost:${port}', this)">Kopyala</button>
+        </div>
+    `;
+
+    ips.forEach(ip => {
+        const url = `http://${ip.address}:${port}`;
+        html += `
+            <div class="net-ip-box">
+                <div>
+                    <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">OFİS AĞINDAKİ ARKADAŞLARINIZ İÇİN (${ip.name})</div>
+                    <div class="net-ip-text">${url}</div>
+                </div>
+                <button class="btn-copy" onclick="copyToClipboard('${url}', this)">Kopyala</button>
+            </div>
+        `;
+    });
+
+    if (ips.length === 0) {
+        const currentUrl = window.location.origin;
+        html += `
+            <div class="net-ip-box">
+                <div>
+                    <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">AĞ BAĞLANTISI</div>
+                    <div class="net-ip-text">${currentUrl}</div>
+                </div>
+                <button class="btn-copy" onclick="copyToClipboard('${currentUrl}', this)">Kopyala</button>
+            </div>
+        `;
+    }
+
+    list.innerHTML = html;
+}
+
+function copyToClipboard(text, btnEl) {
+    navigator.clipboard.writeText(text).then(() => {
+        const old = btnEl.textContent;
+        btnEl.textContent = 'Kopyalandı! ✓';
+        btnEl.style.backgroundColor = '#2ed573';
+        setTimeout(() => {
+            btnEl.textContent = old;
+            btnEl.style.removeProperty('background-color');
+        }, 1500);
+        showToast('Bağlantı linki panoya kopyalandı.');
+    }).catch(() => {
+        prompt('Bağlantı adresi:', text);
+    });
+}
+
+function openNetworkModal() {
+    renderNetworkIpList();
+    const { url, key } = getCloudCredentials();
+    const urlInput = document.getElementById('cloud-url-input');
+    const keyInput = document.getElementById('cloud-key-input');
+    if (urlInput) urlInput.value = url;
+    if (keyInput) keyInput.value = key;
+    document.getElementById('network-modal-overlay').style.display = 'flex';
+    if (!isCloudActive) {
+        initCloudSync();
+    }
+}
+
+function closeNetworkModal(e) {
+    if (!e || e.target === document.getElementById('network-modal-overlay') || e.type === 'click') {
+        document.getElementById('network-modal-overlay').style.display = 'none';
+    }
+}
+
+function exportDatabaseJson() {
+    const data = {
+        projects: projects,
+        officeNotes: officeNotes,
+        customFolders: customFolders,
+        exportedAt: new Date().toISOString()
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ofis_proje_yedek_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Veritabanı yedeği indirildi.');
+}
+
+function triggerJsonImport() {
+    const inp = document.getElementById('json-import-input');
+    if (inp) {
+        inp.value = '';
+        inp.click();
+    }
+}
+
+function handleJsonImport(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+        try {
+            const parsed = JSON.parse(event.target.result);
+            let importedProjects = null;
+            let importedNotes = null;
+            let importedFolders = null;
+            if (Array.isArray(parsed)) {
+                importedProjects = parsed;
+            } else if (parsed && typeof parsed === 'object') {
+                importedProjects = parsed.projects || parsed.mimzProjects || null;
+                importedNotes = parsed.officeNotes || parsed.office_notes || parsed.mimzOfficeNotes || null;
+                importedFolders = parsed.customFolders || parsed.custom_folders || parsed.mimzCustomFolders || null;
+            }
+
+            if (!importedProjects && !importedNotes) {
+                alert('Geçersiz yedek dosyası formatı.');
+                return;
+            }
+
+            if (confirm('Yedek dosyasındaki veriler içe aktarılacak ve mevcut verileriniz güncellenecektir. Onaylıyor musunuz?')) {
+                if (importedFolders && Array.isArray(importedFolders)) {
+                    customFolders = importedFolders;
+                    saveCustomFolders();
+                }
+                if (importedProjects && Array.isArray(importedProjects)) {
+                    projects = importedProjects;
+                    saveProjects();
+                }
+                if (importedNotes && Array.isArray(importedNotes)) {
+                    officeNotes = importedNotes;
+                    saveOfficeNotes();
+                }
                 if (typeof extractAndRegisterKnownFolders === 'function') {
                     extractAndRegisterKnownFolders(false);
                 }
                 refreshAllViews();
                 if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
 
-                // Canlı Realtime Aboneliği Başlat
-                if (supabaseChannel) {
-                    try { supabaseClient.removeChannel(supabaseChannel); } catch (e) {}
-                }
-
-                supabaseChannel = supabaseClient
-                    .channel('public:ofis_data')
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'ofis_data' }, (payload) => {
-                        if (!payload.new) return;
-                        if (payload.new.id === 'main' && payload.new.projects) {
-                            projects = payload.new.projects;
-                            projects.forEach((p, idx) => {
-                                const isDummy = p.tasks && p.tasks.length === 5 && p.tasks[0].text === 'KAT PLANLARINA SIVALAR';
-                                if (isDummy && typeof createRuhsatProject === 'function') {
-                                    projects[idx] = createRuhsatProject(p.metadata);
-                                }
-                            });
-                            officeNotes = payload.new.office_notes || [];
-                            localStorage.setItem('mimzProjects', JSON.stringify(projects));
-                            localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
-                            if (typeof extractAndRegisterKnownFolders === 'function') {
-                                extractAndRegisterKnownFolders(false);
-                            }
-                            refreshAllViews();
-                            if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
-                            showToast('Bulut: Veriler anlık eşitlendi.', 'info');
-                        } else if (payload.new.id === 'folders' && Array.isArray(payload.new.projects)) {
-                            customFolders = payload.new.projects;
-                            localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
-                            if (typeof extractAndRegisterKnownFolders === 'function') {
-                                extractAndRegisterKnownFolders(false);
-                            }
-                            refreshAllViews();
-                            if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
-                            showToast('Bulut: Klasörler anlık eşitlendi.', 'info');
-                        }
-                    })
-                    .subscribe((status) => {
-                        if (status === 'SUBSCRIBED') {
-                            isSupabaseActive = true;
-                            updateNetworkBadge('online', '🟢 Supabase Bulut Canlı');
-                            if (statusInd) {
-                                statusInd.textContent = '🟢 Bağlı ve Gerçek Zamanlı Eşitleniyor';
-                                statusInd.style.color = '#2ed573';
-                            }
-                        }
-                    });
-
-                isSupabaseActive = true;
-                updateNetworkBadge('online', '🟢 Supabase Bulut Canlı');
-                if (statusInd) {
-                    statusInd.textContent = '🟢 Bağlı ve Gerçek Zamanlı Eşitleniyor';
-                    statusInd.style.color = '#2ed573';
-                }
-                return true;
-            } catch (err) {
-                console.error('Supabase bağlantı hatası:', err);
-                if (statusInd) {
-                    statusInd.textContent = 'Bağlantı hatası: ' + err.message;
-                    statusInd.style.color = '#ff4757';
-                }
-                return false;
-            }
-        }
-
-        async function saveAndConnectSupabase() {
-            const urlInput = document.getElementById('supabase-url-input');
-            const keyInput = document.getElementById('supabase-key-input');
-            const url = (urlInput.value || '').trim();
-            const key = (keyInput.value || '').trim();
-
-            if (!url || !key) {
-                alert('Lütfen hem Supabase Project URL hem de Anon Public Key alanlarını doldurun.');
-                return;
-            }
-
-            localStorage.setItem('mimzSupabaseUrl', url);
-            localStorage.setItem('mimzSupabaseKey', key);
-            showToast('Bilgiler kaydedildi, bağlanılıyor...', 'info');
-
-            const success = await initSupabaseSync();
-            if (success) {
-                showToast('✅ Supabase bulut veritabanına başarıyla bağlandı!', 'info');
-            }
-        }
-
-        async function uploadLocalDataToSupabase(showAlert = true) {
-            if (!supabaseClient) {
-                alert('Önce Supabase URL ve Key bilgilerinizi kaydedip bağlanmalısınız.');
-                return;
-            }
-            if (showAlert && !confirm('Bu tarayıcıdaki mevcut yerel projeler ve notlar Supabase veritabanına yüklenecektir. Devam edilsin mi?')) return;
-
-            try {
-                const { error } = await supabaseClient
-                    .from('ofis_data')
-                    .upsert({
-                        id: 'main',
-                        projects: projects,
-                        office_notes: officeNotes,
-                        updated_at: new Date().toISOString()
-                    });
-
-                await supabaseClient
-                    .from('ofis_data')
-                    .upsert({
-                        id: 'folders',
-                        projects: customFolders,
-                        office_notes: [],
-                        updated_at: new Date().toISOString()
-                    });
-
-                if (error) {
-                    alert('Yükleme hatası: ' + error.message + '\n\nİpucu: Supabase SQL Editor alanında supabase_setup.sql kodunu çalıştırdığınızdan emin olun.');
+                if (isCloudActive) {
+                    await uploadLocalDataToCloud(false);
+                    showToast('✅ Veriler yüklendi ve Cloudflare bulutuna eşitlendi!', 'info');
                 } else {
-                    showToast('✅ Yerel veriler ve klasörler Supabase bulutuna yüklendi!', 'info');
+                    showToast('✅ Veriler başarıyla içe aktarıldı!', 'info');
                 }
-            } catch (e) {
-                alert('Hata: ' + e.message);
             }
+        } catch (err) {
+            alert('Dosya okunamadı veya JSON formatı hatalı: ' + err.message);
         }
+    };
+    reader.readAsText(file);
+}
 
-        function disconnectSupabase() {
-            if (!confirm('Supabase bulut bağlantı bilgileri bu tarayıcıdan silinecek. Onaylıyor musunuz?')) return;
-            localStorage.removeItem('mimzSupabaseUrl');
-            localStorage.removeItem('mimzSupabaseKey');
-            if (supabaseChannel && supabaseClient) {
-                try { supabaseClient.removeChannel(supabaseChannel); } catch (e) {}
-            }
-            supabaseClient = null;
-            supabaseChannel = null;
-            isSupabaseActive = false;
-            document.getElementById('supabase-url-input').value = '';
-            document.getElementById('supabase-key-input').value = '';
-            const statusInd = document.getElementById('supabase-status-indicator');
-            if (statusInd) {
-                statusInd.textContent = 'Bağlantı kesildi.';
-                statusInd.style.color = '#ff9f43';
-            }
-            initSyncEngine();
-            showToast('Supabase bağlantısı kaldırıldı.');
+function migrateLocalToRemote(force = false) {
+    if (!confirm('Bu tarayıcıdaki yerel veriler sunucudaki ortak veritabanına yüklenecektir. Devam edilsin mi?')) return;
+    const localP = JSON.parse(localStorage.getItem('mimzProjects') || '[]');
+    const localN = JSON.parse(localStorage.getItem('mimzOfficeNotes') || '[]');
+    const localF = JSON.parse(localStorage.getItem('mimzCustomFolders') || '[]');
+    fetch('/api/migrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projects: localP, officeNotes: localN, customFolders: localF, force: force })
+    }).then(r => r.json()).then(res => {
+        if (res.success) {
+            showToast('Veriler sunucuya aktarıldı!', 'info');
+            setTimeout(() => window.location.reload(), 800);
+        } else {
+            showToast('Aktarım yapılamadı: ' + res.message, 'info');
         }
-
-        /* ===== BİRLEŞİK DEĞİŞİKLİK BİLDİRİMİ ===== */
-        function notifyServerStateChange() {
-            if (syncSaveTimeout) clearTimeout(syncSaveTimeout);
-            syncSaveTimeout = setTimeout(() => {
-                if (isSupabaseActive && supabaseClient) {
-                    supabaseClient
-                        .from('ofis_data')
-                        .upsert({
-                            id: 'main',
-                            projects: projects,
-                            office_notes: officeNotes,
-                            updated_at: new Date().toISOString()
-                        })
-                        .then(({ error }) => {
-                            if (error) console.error('Supabase kaydetme hatası:', error.message);
-                        });
-
-                    supabaseClient
-                        .from('ofis_data')
-                        .upsert({
-                            id: 'folders',
-                            projects: customFolders,
-                            office_notes: [],
-                            updated_at: new Date().toISOString()
-                        })
-                        .then(({ error }) => {
-                            if (error) console.error('Supabase klasör kaydetme hatası:', error.message);
-                        });
-                }
-
-                if (isServerHosted) {
-                    const payload = { projects, officeNotes, customFolders };
-                    if (syncWs && syncWs.readyState === WebSocket.OPEN) {
-                        syncWs.send(JSON.stringify({
-                            type: 'SAVE_STATE',
-                            clientId: myClientId,
-                            data: payload
-                        }));
-                    } else {
-                        fetch('/api/save', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                projects: projects,
-                                officeNotes: officeNotes,
-                                customFolders: customFolders,
-                                senderId: myClientId
-                            })
-                        }).catch(() => {});
-                    }
-                }
-            }, 150);
-        }
-
-        /* ===== SENKRONİZASYON MOTORU BAŞLATICI ===== */
-        async function initSyncEngine() {
-            const supabaseConnected = await initSupabaseSync();
-            if (supabaseConnected) return;
-
-            if (isServerHosted) {
-                fetchServerInfo();
-                connectWebSocket();
-            } else {
-                updateNetworkBadge('local', 'Bulut / Ağ Ayarları (Tıklayın)');
-            }
-        }
-
-        function fetchServerInfo() {
-            fetch('/api/info')
-                .then(r => r.json())
-                .then(data => {
-                    serverInfo = data;
-                    renderNetworkIpList();
-                })
-                .catch(() => {});
-        }
-
-        function connectWebSocket() {
-            const wsProto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-            const wsUrl = wsProto + window.location.host;
-            
-            updateNetworkBadge('offline', 'Ağa Bağlanıyor...');
-
-            try {
-                syncWs = new WebSocket(wsUrl);
-            } catch (e) {
-                updateNetworkBadge('offline', 'Bağlantı Hatası');
-                setTimeout(connectWebSocket, 3000);
-                return;
-            }
-
-            syncWs.onopen = () => {
-                isSyncConnected = true;
-                syncWs.send(JSON.stringify({ type: 'IDENTIFY', clientId: myClientId }));
-                updateNetworkBadge('online', 'Ağda Canlı');
-            };
-
-            syncWs.onmessage = (event) => {
-                try {
-                    const msg = JSON.parse(event.data);
-                    if (msg.type === 'INIT') {
-                        if (msg.data && Array.isArray(msg.data.projects)) {
-                            checkLocalStorageMigration(msg.data);
-                            projects = msg.data.projects;
-                            officeNotes = Array.isArray(msg.data.officeNotes) ? msg.data.officeNotes : [];
-                            if (Array.isArray(msg.data.customFolders)) {
-                                customFolders = msg.data.customFolders;
-                                localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
-                            }
-                            localStorage.setItem('mimzProjects', JSON.stringify(projects));
-                            localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
-                            if (typeof extractAndRegisterKnownFolders === 'function') {
-                                extractAndRegisterKnownFolders(false);
-                            }
-                            refreshAllViews();
-                            if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
-                        }
-                    } else if (msg.type === 'REMOTE_UPDATE') {
-                        if (msg.senderId === myClientId) return;
-                        if (msg.data) {
-                            projects = msg.data.projects || [];
-                            officeNotes = msg.data.officeNotes || [];
-                            if (Array.isArray(msg.data.customFolders)) {
-                                customFolders = msg.data.customFolders;
-                                localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
-                            }
-                            localStorage.setItem('mimzProjects', JSON.stringify(projects));
-                            localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
-                            if (typeof extractAndRegisterKnownFolders === 'function') {
-                                extractAndRegisterKnownFolders(false);
-                            }
-                            refreshAllViews();
-                            if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
-                            showToast('Ortak Çalışma: Ekip arkadaşınız değişiklik yaptı.', 'info');
-                        }
-                    } else if (msg.type === 'CLIENT_COUNT') {
-                        if (msg.count > 1) {
-                            updateNetworkBadge('online', `Ağda Canlı (${msg.count} Kullanıcı)`);
-                        } else {
-                            updateNetworkBadge('online', 'Ağda Canlı (1 Kullanıcı)');
-                        }
-                    }
-                } catch (err) {
-                    console.error('Senkronizasyon hatası:', err);
-                }
-            };
-
-            syncWs.onclose = () => {
-                isSyncConnected = false;
-                updateNetworkBadge('offline', 'Bağlantı Kesildi (Yeniden deneniyor...)');
-                setTimeout(connectWebSocket, 3000);
-            };
-
-            syncWs.onerror = () => {
-                syncWs.close();
-            };
-        }
-
-        function checkLocalStorageMigration(serverData) {
-            try {
-                const localP = JSON.parse(localStorage.getItem('mimzProjects') || '[]');
-                const localN = JSON.parse(localStorage.getItem('mimzOfficeNotes') || '[]');
-                if (localP.length > 1 && serverData.projects.length <= 1) {
-                    fetch('/api/migrate', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ projects: localP, officeNotes: localN })
-                    }).then(r => r.json()).then(res => {
-                        if (res.success) {
-                            showToast('Önceki yerel verileriniz sunucuya aktarıldı!', 'info');
-                        }
-                    }).catch(() => {});
-                }
-            } catch (e) {}
-        }
-
-        function renderNetworkIpList() {
-            const list = document.getElementById('network-ip-list');
-            if (!list) return;
-            if (!isServerHosted) {
-                list.innerHTML = `
-                    <div style="background:rgba(255,165,0,0.15); border:1px solid rgba(255,165,0,0.3); padding:12px; border-radius:10px; font-size:0.88rem;">
-                        ⚠️ <b>Şu anda yerel dosya (file://) veya GitHub Pages modundasınız.</b><br>
-                        Ofisteki arkadaşlarınızla doğrudan internet üzerinden çalışmak için lütfen yukarıdaki <b>☁️ Supabase Bulut</b> sekmesini kullanın.
-                    </div>
-                `;
-                return;
-            }
-
-            const port = (serverInfo && serverInfo.port) || window.location.port || 3000;
-            const ips = (serverInfo && serverInfo.ips) || [];
-            let html = '';
-
-            html += `
-                <div class="net-ip-box">
-                    <div>
-                        <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">BU BİLGİSAYAR</div>
-                        <div class="net-ip-text">http://localhost:${port}</div>
-                    </div>
-                    <button class="btn-copy" onclick="copyToClipboard('http://localhost:${port}', this)">Kopyala</button>
-                </div>
-            `;
-
-            ips.forEach(ip => {
-                const url = `http://${ip.address}:${port}`;
-                html += `
-                    <div class="net-ip-box">
-                        <div>
-                            <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">OFİS AĞINDAKİ ARKADAŞLARINIZ İÇİN (${ip.name})</div>
-                            <div class="net-ip-text">${url}</div>
-                        </div>
-                        <button class="btn-copy" onclick="copyToClipboard('${url}', this)">Kopyala</button>
-                    </div>
-                `;
-            });
-
-            if (ips.length === 0) {
-                const currentUrl = window.location.origin;
-                html += `
-                    <div class="net-ip-box">
-                        <div>
-                            <div style="font-size:0.75rem; opacity:0.7; font-weight:700;">AĞ BAĞLANTISI</div>
-                            <div class="net-ip-text">${currentUrl}</div>
-                        </div>
-                        <button class="btn-copy" onclick="copyToClipboard('${currentUrl}', this)">Kopyala</button>
-                    </div>
-                `;
-            }
-
-            list.innerHTML = html;
-        }
-
-        function copyToClipboard(text, btnEl) {
-            navigator.clipboard.writeText(text).then(() => {
-                const old = btnEl.textContent;
-                btnEl.textContent = 'Kopyalandı! ✓';
-                btnEl.style.backgroundColor = '#2ed573';
-                setTimeout(() => {
-                    btnEl.textContent = old;
-                    btnEl.style.removeProperty('background-color');
-                }, 1500);
-                showToast('Bağlantı linki panoya kopyalandı.');
-            }).catch(() => {
-                prompt('Bağlantı adresi:', text);
-            });
-        }
-
-        function openNetworkModal() {
-            renderNetworkIpList();
-            initSupabaseSync();
-            document.getElementById('network-modal-overlay').style.display = 'flex';
-        }
-
-        function closeNetworkModal(e) {
-            if (!e || e.target === document.getElementById('network-modal-overlay') || e.type === 'click') {
-                document.getElementById('network-modal-overlay').style.display = 'none';
-            }
-        }
-
-        function exportDatabaseJson() {
-            const data = {
-                projects: projects,
-                officeNotes: officeNotes,
-                exportedAt: new Date().toISOString()
-            };
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `ofis_proje_yedek_${new Date().toISOString().slice(0, 10)}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast('Veritabanı yedeği indirildi.');
-        }
-
-        function triggerJsonImport() {
-            const inp = document.getElementById('json-import-input');
-            if (inp) {
-                inp.value = '';
-                inp.click();
-            }
-        }
-
-        function handleJsonImport(e) {
-            const file = e.target.files && e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = async (event) => {
-                try {
-                    const parsed = JSON.parse(event.target.result);
-                    let importedProjects = null;
-                    let importedNotes = null;
-                    if (Array.isArray(parsed)) {
-                        importedProjects = parsed;
-                    } else if (parsed && typeof parsed === 'object') {
-                        importedProjects = parsed.projects || parsed.mimzProjects || null;
-                        importedNotes = parsed.officeNotes || parsed.office_notes || parsed.mimzOfficeNotes || null;
-                    }
-
-                    if (!importedProjects && !importedNotes) {
-                        alert('Geçersiz yedek dosyası formatı.');
-                        return;
-                    }
-
-                    if (confirm('Yedek dosyasındaki veriler içe aktarılacak ve mevcut verileriniz güncellenecektir. Onaylıyor musunuz?')) {
-                        if (importedProjects && Array.isArray(importedProjects)) {
-                            projects = importedProjects;
-                            saveProjects();
-                        }
-                        if (importedNotes && Array.isArray(importedNotes)) {
-                            officeNotes = importedNotes;
-                            saveOfficeNotes();
-                        }
-                        refreshAllViews();
-
-                        if (isSupabaseActive && supabaseClient) {
-                            await uploadLocalDataToSupabase(false);
-                            showToast('✅ Veriler yüklendi ve Supabase bulutuna eşitlendi!', 'info');
-                        } else {
-                            showToast('✅ Veriler başarıyla içe aktarıldı!', 'info');
-                        }
-                    }
-                } catch (err) {
-                    alert('Dosya okunamadı veya JSON formatı hatalı: ' + err.message);
-                }
-            };
-            reader.readAsText(file);
-        }
-
-        function migrateLocalToRemote(force = false) {
-            if (!confirm('Bu tarayıcıdaki yerel veriler sunucudaki ortak veritabanına yüklenecektir. Devam edilsin mi?')) return;
-            const localP = JSON.parse(localStorage.getItem('mimzProjects') || '[]');
-            const localN = JSON.parse(localStorage.getItem('mimzOfficeNotes') || '[]');
-            fetch('/api/migrate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ projects: localP, officeNotes: localN, force: force })
-            }).then(r => r.json()).then(res => {
-                if (res.success) {
-                    showToast('Veriler sunucuya aktarıldı!', 'info');
-                    setTimeout(() => window.location.reload(), 800);
-                } else {
-                    showToast('Aktarım yapılamadı: ' + res.message, 'info');
-                }
-            }).catch(e => {
-                showToast('Hata: ' + e.message, 'info');
-            });
-        }
+    }).catch(e => {
+        showToast('Hata: ' + e.message, 'info');
+    });
+}

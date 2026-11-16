@@ -6,3 +6,5 @@ yarn-error.log*
 Thumbs.db
 *.tmp
 data/database.backup.json
+.wrangler/
+**/.wrangler/
