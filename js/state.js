@@ -371,18 +371,84 @@ if (typeof window !== "undefined") {
         }
 
         let toastTimeout = null;
-        function showToast(msg, type = "info") {
+        function showToast(msg, type = "info", options = null) {
             const toast = document.getElementById('toast');
             if (!toast) return;
             let iconSvg = `<svg class="icon-svg icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`;
             if (type === "undo") iconSvg = `<svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>`;
             else if (type === "redo") iconSvg = `<svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>`;
             else if (type === "delete") iconSvg = `<svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>`;
-            
-            toast.innerHTML = `${iconSvg}<span>${msg}</span>`;
+            else if (type === "warning") iconSvg = `<svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+
+            toast.innerHTML = `${iconSvg}<span>${escapeHtml(msg)}</span>`;
+            toast.classList.remove('has-action');
+
+            if (options && options.actionLabel && typeof options.onAction === 'function') {
+                toast.classList.add('has-action');
+                const actionBtn = document.createElement('button');
+                actionBtn.type = 'button';
+                actionBtn.className = 'toast-action-btn';
+                actionBtn.textContent = options.actionLabel;
+                actionBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    toast.classList.remove('show');
+                    toast.classList.remove('has-action');
+                    options.onAction();
+                };
+                toast.appendChild(actionBtn);
+            }
+
             toast.classList.add('show');
             if (toastTimeout) clearTimeout(toastTimeout);
-            toastTimeout = setTimeout(() => { toast.classList.remove('show'); }, 2200);
+            const duration = (options && options.duration) ? options.duration : (options && options.actionLabel ? 6000 : 2200);
+            toastTimeout = setTimeout(() => {
+                toast.classList.remove('show');
+                toast.classList.remove('has-action');
+            }, duration);
+        }
+
+        let keepChoiceResolve = null;
+        function openKeepChoiceDialog({ title, message, buttons }) {
+            return new Promise((resolve) => {
+                const overlay = document.getElementById('keep-dialog-overlay');
+                const titleEl = document.getElementById('keep-dialog-title');
+                const msgEl = document.getElementById('keep-dialog-message');
+                const actionsEl = document.getElementById('keep-dialog-actions');
+                if (!overlay || !titleEl || !msgEl || !actionsEl) {
+                    resolve(null);
+                    return;
+                }
+                if (keepChoiceResolve) {
+                    const prev = keepChoiceResolve;
+                    keepChoiceResolve = null;
+                    prev(null);
+                }
+                keepChoiceResolve = resolve;
+                titleEl.textContent = title || '';
+                msgEl.textContent = message || '';
+                actionsEl.innerHTML = '';
+
+                (buttons || []).forEach((b) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'keep-dialog-btn' + (b.variant ? ' ' + b.variant : '');
+                    btn.textContent = b.label;
+                    btn.onclick = () => closeKeepChoiceDialog(b.value);
+                    actionsEl.appendChild(btn);
+                });
+
+                overlay.style.display = 'flex';
+            });
+        }
+
+        function closeKeepChoiceDialog(value = null) {
+            const overlay = document.getElementById('keep-dialog-overlay');
+            if (overlay) overlay.style.display = 'none';
+            if (keepChoiceResolve) {
+                const res = keepChoiceResolve;
+                keepChoiceResolve = null;
+                res(value);
+            }
         }
 
         function getContrastColor(colorStr) {

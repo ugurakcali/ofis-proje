@@ -32,6 +32,7 @@
             visibleNotes.forEach(note => {
                 const card = document.createElement('div');
                 card.className = 'note-card glitter-frame';
+                card.dataset.noteId = String(note.id);
                 card.draggable = true;
                 card.ondragstart = (e) => handleNoteDragStart(e, note.id);
                 if (note.color) card.style.backgroundColor = note.color;
@@ -260,4 +261,358 @@
             saveOfficeNotes();
             renderOfficeNotes();
             showToast('Not silindi.', 'delete');
+        }
+
+        /* ==========================================================================
+           GOOGLE KEEP STİLİ: NOT <-> TO-DO ÇİFT YÖNLÜ DÖNÜŞTÜRME MOTORU
+           ========================================================================== */
+
+        function splitParagraphSentences(text) {
+            const trimmed = (text || '').trim();
+            if (!trimmed) return [];
+            const rawParts = trimmed.split(/(?<=[.!?])\s+/);
+            const merged = [];
+            for (let i = 0; i < rawParts.length; i++) {
+                const part = rawParts[i].trim();
+                if (!part) continue;
+                // "1. Madde" gibi madde numaralarını yanlışlıkla cümle sonu sayma
+                if (/^\d{1,3}\.$/.test(part) && i + 1 < rawParts.length) {
+                    rawParts[i + 1] = part + ' ' + rawParts[i + 1];
+                    continue;
+                }
+                merged.push(part);
+            }
+            return merged;
+        }
+
+        function cleanKeepChecklistLine(rawLine) {
+            if (rawLine === null || rawLine === undefined) return { text: '', completed: false };
+            const rawStr = String(rawLine);
+            const hasStrikethrough = rawStr.includes('\u0336');
+            let s = rawStr.replace(/\u0336/g, '').trim();
+            let wasChecked = false;
+
+            if (/^\[[xX✓✔]\]\s*/.test(s)) {
+                wasChecked = true;
+                s = s.replace(/^\[[xX✓✔]\]\s*/, '').trim();
+            } else if (/^\[\s?\]\s*/.test(s)) {
+                s = s.replace(/^\[\s?\]\s*/, '').trim();
+            } else if (/^[✓✔☑]\s+/.test(s)) {
+                wasChecked = true;
+                s = s.replace(/^[✓✔☑]\s+/, '').trim();
+            } else if (/^[☐]\s+/.test(s)) {
+                s = s.replace(/^[☐]\s+/, '').trim();
+            }
+
+            // Varsa baştaki "-", "*", "•", "1." gibi liste işaretlerini temizle (16.11.26 gibi tarihleri koru)
+            let prev = '';
+            while (s && s !== prev) {
+                prev = s;
+                s = s
+                    .replace(/^[-*•◦▪‣–—]+\s+/, '')
+                    .replace(/^[•◦▪‣]+\s*/, '')
+                    .replace(/^[-*]\s*(?=[^\d-])/, '')
+                    .replace(/^\d{1,4}[.)]\s+/, '')
+                    .trim();
+            }
+
+            return { text: s, completed: wasChecked || hasStrikethrough };
+        }
+
+        function toUnicodeStrikethrough(text) {
+            return String(text || '')
+                .split('')
+                .map(ch => (ch === '\n' || ch === '\r') ? ch : (ch + '\u0336'))
+                .join('');
+        }
+
+        function syncEditingNoteIfOpen(noteId) {
+            if (currentEditingNoteId !== noteId) return;
+            const note = officeNotes.find(n => n.id === noteId);
+            if (!note) return;
+            const titleEl = document.getElementById('note-title-input');
+            const contentEl = document.getElementById('note-textarea');
+            if (!titleEl || !contentEl) return;
+            const newTitle = titleEl.value.trim() || 'İsimsiz Not';
+            const newContent = contentEl.value;
+            if (note.title !== newTitle || note.content !== newContent) {
+                note.title = newTitle;
+                note.content = newContent;
+                note.updatedAt = getFormattedDate();
+                saveOfficeNotes();
+                renderOfficeNotes();
+            }
+        }
+
+        async function convertNoteToTodo(noteId) {
+            const note = officeNotes.find(n => n.id === noteId);
+            if (!note) return;
+
+            syncEditingNoteIfOpen(noteId);
+
+            const rawText = (note.content || '').trim();
+            const rawLines = rawText
+                ? rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+                : [];
+            const subNoteLines = (note.subNotes || [])
+                .map(sn => (sn && sn.text ? sn.text.trim() : ''))
+                .filter(Boolean);
+
+            if (rawLines.length === 0 && subNoteLines.length === 0) {
+                showToast('Çevrilecek içerik yok.', 'warning');
+                return;
+            }
+
+            let candidateLines = [...rawLines];
+
+            // Not tek bir paragraf halindeyse (hiç Enter yoksa) cümlelere bölme seçeneği sun
+            if (rawLines.length === 1) {
+                const sentences = splitParagraphSentences(rawLines[0]);
+                if (sentences.length >= 2) {
+                    const choice = await openKeepChoiceDialog({
+                        title: 'Tek Paragraf Algılandı',
+                        message: 'Bu notta satır ayrımı bulunmuyor. Cümlelere göre bölünsün mü?',
+                        buttons: [
+                            { label: `Evet, Cümlelere Böl (${sentences.length} madde)`, value: 'split', variant: 'primary' },
+                            { label: 'Hayır, Tek Madde Olsun', value: 'single' },
+                            { label: 'İptal', value: 'cancel', variant: 'cancel' }
+                        ]
+                    });
+                    if (!choice || choice === 'cancel') return;
+                    if (choice === 'split') {
+                        candidateLines = sentences;
+                    }
+                }
+            }
+
+            const allCandidates = [...candidateLines, ...subNoteLines];
+            const seenTexts = new Set();
+            const cleanedItems = [];
+
+            allCandidates.forEach(line => {
+                const parsed = cleanKeepChecklistLine(line);
+                if (!parsed.text) return;
+                if (seenTexts.has(parsed.text)) return;
+                seenTexts.add(parsed.text);
+                cleanedItems.push(parsed);
+            });
+
+            if (cleanedItems.length === 0) {
+                showToast('Çevrilecek içerik yok.', 'warning');
+                return;
+            }
+
+            const rawTitle = (note.title || '').trim();
+            const hasMeaningfulTitle = rawTitle && rawTitle !== 'İsimsiz Not' && rawTitle !== 'Yeni Not';
+            let listTitle = 'Notlardan çevrildi';
+            if (hasMeaningfulTitle) {
+                listTitle = rawTitle;
+            } else if (cleanedItems[0] && cleanedItems[0].text) {
+                const first = cleanedItems[0].text;
+                listTitle = first.length > 60 ? (first.slice(0, 57) + '...') : first;
+            }
+
+            const baseId = Date.now();
+            const newProj = {
+                id: baseId,
+                title: listTitle,
+                folder: (note.folder || '').trim() || 'Ana Ekran',
+                color: note.color || '#f2c14e',
+                isArchived: false,
+                isPinned: false,
+                isRuhsat: false,
+                category: 'ofis',
+                createdAt: getFormattedDate(),
+                updatedAt: getFormattedDate(),
+                tasks: cleanedItems.map((item, idx) => ({
+                    id: baseId + idx + 1,
+                    text: item.text,
+                    completed: Boolean(item.completed),
+                    subtasks: []
+                }))
+            };
+
+            if (typeof recordState === 'function') recordState();
+            // Orijinal not silinmez; yeni to-do listesi olarak kopyalanır
+            projects.unshift(newProj);
+            saveProjects();
+            refreshAllViews();
+            if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+
+            showToast(`${newProj.tasks.length} madde to-do'ya eklendi.`, 'info', {
+                actionLabel: "To-Do'ya Git →",
+                onAction: () => navigateToConvertedTodo(newProj.id, newProj.folder)
+            });
+        }
+
+        function convertActiveNoteToTodo() {
+            if (!currentEditingNoteId) return;
+            convertNoteToTodo(currentEditingNoteId);
+        }
+
+        function navigateToConvertedTodo(projectId, folderName) {
+            const noteOverlay = document.getElementById('note-modal-overlay');
+            if (noteOverlay && noteOverlay.style.display === 'flex') {
+                saveAndCloseNoteModal();
+            }
+            if (typeof switchFilterTab === 'function') switchFilterTab('active');
+            if (typeof switchAppMode === 'function') switchAppMode('ofis');
+            const targetFolder = (folderName || '').trim();
+            if (targetFolder && targetFolder !== 'Ana Ekran') {
+                if (typeof openFolder === 'function') openFolder(targetFolder);
+            } else if (typeof goHome === 'function') {
+                goHome();
+            }
+            setTimeout(() => {
+                const card = document.querySelector(`[data-project-id="${projectId}"]`);
+                if (card) {
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    card.classList.add('keep-converted-highlight');
+                    setTimeout(() => card.classList.remove('keep-converted-highlight'), 3000);
+                } else {
+                    const container = document.getElementById('projects-container');
+                    if (container) container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }, 80);
+        }
+
+        async function convertTodoToNote(projectId) {
+            const proj = projects.find(p => p.id === projectId);
+            if (!proj) return;
+
+            // Açık proje modalındaki düzenlemeleri önce senkronize et
+            if (typeof currentEditingProjectId !== 'undefined' && currentEditingProjectId === projectId) {
+                const mOverlay = document.getElementById('modal-overlay');
+                if (mOverlay && mOverlay.style.display === 'flex') {
+                    const mTitle = document.getElementById('modal-title');
+                    const mFolder = document.getElementById('modal-folder');
+                    if (mTitle && mTitle.value.trim()) proj.title = mTitle.value.trim();
+                    if (mFolder) proj.folder = mFolder.value.trim() || 'Ana Ekran';
+                    saveProjects();
+                }
+            }
+
+            const rawEntries = [];
+            (proj.tasks || []).forEach(t => {
+                const taskText = (t.text || '').trim();
+                const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+                if (proj.isRuhsat && subs.length > 0) {
+                    if (taskText) rawEntries.push({ text: taskText, completed: false, isSectionHeader: true });
+                    subs.forEach(st => {
+                        const stText = (st.text || st.desc || '').trim();
+                        if (stText) rawEntries.push({ text: stText, completed: Boolean(st.completed) });
+                    });
+                } else {
+                    if (taskText) rawEntries.push({ text: taskText, completed: Boolean(t.completed) });
+                    subs.forEach(st => {
+                        const stText = (st.text || st.desc || '').trim();
+                        if (stText) rawEntries.push({ text: stText, completed: Boolean(st.completed), isSubtask: true });
+                    });
+                }
+            });
+
+            const checkableEntries = rawEntries.filter(e => !e.isSectionHeader);
+            if (checkableEntries.length === 0) {
+                showToast('Çevrilecek içerik yok.', 'warning');
+                return;
+            }
+
+            const completedCount = checkableEntries.filter(e => e.completed).length;
+            let completedMode = 'normal';
+
+            if (completedCount > 0) {
+                const choice = await openKeepChoiceDialog({
+                    title: 'Tamamlanan Maddeler Nasıl Aktarılsın?',
+                    message: `Listede ${completedCount} adet tamamlanmış madde var. Düz yazılı nota nasıl çevrilsin?`,
+                    buttons: [
+                        { label: 'Tamamlananları Atla (Sadece Kalanlar)', value: 'skip', variant: 'primary' },
+                        { label: 'Üstü Çizili Olarak Gelsin', value: 'strike' },
+                        { label: 'Normal Yazı Olarak Ekle', value: 'normal' },
+                        { label: 'İptal', value: 'cancel', variant: 'cancel' }
+                    ]
+                });
+                if (!choice || choice === 'cancel') return;
+                completedMode = choice;
+            }
+
+            const noteLines = [];
+            const seen = new Set();
+            let itemCount = 0;
+
+            rawEntries.forEach(entry => {
+                if (entry.isSectionHeader) {
+                    if (noteLines.length > 0) noteLines.push('');
+                    noteLines.push(entry.text);
+                    return;
+                }
+                if (entry.completed && completedMode === 'skip') return;
+
+                const cleanText = entry.text.trim();
+                if (!cleanText || seen.has(cleanText)) return;
+                seen.add(cleanText);
+
+                let finalLine = cleanText;
+                if (entry.completed && completedMode === 'strike') {
+                    finalLine = toUnicodeStrikethrough(cleanText);
+                }
+                if (entry.isSubtask) {
+                    finalLine = '  ' + finalLine;
+                }
+                noteLines.push(finalLine);
+                itemCount++;
+            });
+
+            if (itemCount === 0) {
+                showToast('Tamamlananlar atlandığı için aktarılacak madde kalmadı.', 'warning');
+                return;
+            }
+
+            const newNote = {
+                id: Date.now(),
+                title: (proj.title || '').trim() || 'To-Do Listesinden Not',
+                content: noteLines.join('\n'),
+                color: proj.color || '#fdf6b2',
+                folder: (proj.folder || '').trim() || 'Ana Ekran',
+                isArchived: false,
+                isPinned: false,
+                subNotes: [],
+                createdAt: getFormattedDate(),
+                updatedAt: getFormattedDate()
+            };
+
+            officeNotes.unshift(newNote);
+            saveOfficeNotes();
+            renderOfficeNotes();
+            if (typeof renderProjects === 'function') renderProjects();
+
+            showToast(`${itemCount} madde nota çevrildi.`, 'info', {
+                actionLabel: 'Notlara Git →',
+                onAction: () => navigateToConvertedNote(newNote.id, newNote.folder)
+            });
+        }
+
+        function navigateToConvertedNote(noteId, folderName) {
+            const projOverlay = document.getElementById('modal-overlay');
+            if (projOverlay && projOverlay.style.display === 'flex' && typeof saveAndCloseModal === 'function') {
+                saveAndCloseModal();
+            }
+            if (typeof switchFilterTab === 'function') switchFilterTab('active');
+            if (typeof switchAppMode === 'function') switchAppMode('ofis');
+            const targetFolder = (folderName || '').trim();
+            if (targetFolder && targetFolder !== 'Ana Ekran') {
+                if (typeof openFolder === 'function') openFolder(targetFolder);
+            } else if (typeof goHome === 'function') {
+                goHome();
+            }
+            setTimeout(() => {
+                const card = document.querySelector(`[data-note-id="${noteId}"]`);
+                if (card) {
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    card.classList.add('keep-converted-highlight');
+                    setTimeout(() => card.classList.remove('keep-converted-highlight'), 3000);
+                } else {
+                    const sec = document.getElementById('office-notes-container');
+                    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }, 80);
         }

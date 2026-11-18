@@ -1296,6 +1296,114 @@
             gap: 10px;
         }
         .toast-notification.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+        .toast-notification.has-action {
+            pointer-events: auto;
+            flex-wrap: wrap;
+            justify-content: center;
+            padding: 10px 16px;
+        }
+        .toast-action-btn {
+            background: var(--primary-accent);
+            color: var(--accent-text-color);
+            border: none;
+            padding: 6px 12px;
+            border-radius: 16px;
+            font-size: 0.82rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+            transition: transform 0.15s, filter 0.15s;
+        }
+        .toast-action-btn:hover { transform: scale(1.04); filter: brightness(1.08); }
+
+        /* KEEP STİLİ DÖNÜŞÜM BUTONU VE SEÇİM DİYALOĞU */
+        .btn-keep-convert {
+            background: var(--folder-bg);
+            color: inherit;
+            border: 1px solid var(--primary-accent);
+        }
+        .btn-keep-convert:hover {
+            background: var(--primary-accent);
+            color: var(--accent-text-color);
+        }
+
+        .keep-dialog-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: var(--modal-overlay);
+            backdrop-filter: blur(6px);
+            z-index: 3000;
+            justify-content: center;
+            align-items: center;
+            padding: 16px;
+        }
+        .keep-dialog-box {
+            background: var(--card-default-bg);
+            color: var(--card-default-text);
+            width: 100%;
+            max-width: 440px;
+            border-radius: 16px;
+            padding: 20px;
+            border: 1px solid var(--border-light);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .keep-dialog-title {
+            font-size: 1.08rem;
+            font-weight: 700;
+            line-height: 1.35;
+        }
+        .keep-dialog-message {
+            font-size: 0.92rem;
+            opacity: 0.88;
+            line-height: 1.5;
+        }
+        .keep-dialog-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 4px;
+        }
+        .keep-dialog-btn {
+            width: 100%;
+            min-height: 44px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border-light);
+            background: rgba(128, 128, 128, 0.14);
+            color: inherit;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: center;
+            transition: background 0.15s, transform 0.1s;
+        }
+        .keep-dialog-btn:hover { background: rgba(128, 128, 128, 0.25); }
+        .keep-dialog-btn.primary {
+            background: var(--primary-accent);
+            color: var(--accent-text-color);
+            border-color: var(--primary-accent);
+            font-weight: 700;
+        }
+        .keep-dialog-btn.cancel {
+            background: transparent;
+            opacity: 0.75;
+        }
+
+        @keyframes keepCardFlash {
+            0% { box-shadow: 0 0 0 0 rgba(216, 180, 226, 0.85); transform: scale(1.02); }
+            50% { box-shadow: 0 0 0 8px rgba(216, 180, 226, 0.35); transform: scale(1.01); }
+            100% { box-shadow: 0 4px 10px rgba(0,0,0,0.08); transform: scale(1); }
+        }
+        .keep-converted-highlight {
+            animation: keepCardFlash 1.4s ease-out 2;
+        }
 
         /* BEYAZ SİMLİ IŞILTI EFEKT CANVAS'I */
         #sparkle-canvas {

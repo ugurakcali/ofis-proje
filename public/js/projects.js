@@ -213,6 +213,7 @@ function initProjects() {
             itemsToRender.forEach(project => {
                 const card = document.createElement('div');
                 card.className = 'project-card glitter-frame';
+                card.dataset.projectId = String(project.id);
                 card.draggable = true;
                 card.ondragstart = (e) => handleProjectDragStart(e, project.id);
 
@@ -1260,6 +1261,20 @@ function initProjects() {
             else exportNoteToTxt(id);
         }
 
+        function cardMenuConvertNoteToTodo() {
+            const id = cardMenuTargetId;
+            closeCardMenu();
+            if (!id || typeof convertNoteToTodo !== 'function') return;
+            convertNoteToTodo(id);
+        }
+
+        function cardMenuConvertProjectToNote() {
+            const id = cardMenuTargetId;
+            closeCardMenu();
+            if (!id || typeof convertTodoToNote !== 'function') return;
+            convertTodoToNote(id);
+        }
+
         function toggleCardMenu(type, id, btnEl, event) {
             if (event) event.stopPropagation();
             buildCardMenuPopover();
@@ -1274,7 +1289,19 @@ function initProjects() {
             const item = type === 'project' ? projects.find(p => p.id === id) : officeNotes.find(n => n.id === id);
             if (!item) return;
 
+            const convertMenuBtn = type === 'note'
+                ? `<button class="card-menu-item" onclick="cardMenuConvertNoteToTodo()">
+                        <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
+                        Onay Kutularını Göster (To-Do'ya Çevir)
+                   </button>`
+                : `<button class="card-menu-item" onclick="cardMenuConvertProjectToNote()">
+                        <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M16 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11l5-5V5a2 2 0 0 0-2-2Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/><path d="M8 10h6"/><path d="M8 14h8"/></svg>
+                        Nota Çevir (Onay Kutularını Gizle)
+                   </button>`;
+
             popover.innerHTML = `
+                ${convertMenuBtn}
+                <div class="card-menu-sep"></div>
                 <button class="card-menu-item" onclick="cardMenuOpenPip()">
                     <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><rect x="11" y="9" width="9" height="7" rx="1" ry="1" fill="currentColor"></rect></svg>
                     Masaüstünde Tut (PiP)

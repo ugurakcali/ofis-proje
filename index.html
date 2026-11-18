@@ -10,10 +10,10 @@
     <meta http-equiv="Expires" content="0">
     
     <!-- ANA STİL DOSYASI (CSS) -->
-    <link rel="stylesheet" href="css/style.css?v=2.5.0">
+    <link rel="stylesheet" href="css/style.css?v=2.6.0">
 
     <!-- CLOUDFLARE WORKERS (D1 + KV) BULUT YAPILANDIRMASI -->
-    <script src="cloud-config.js?v=2.5.0"></script>
+    <script src="cloud-config.js?v=2.6.0"></script>
 </head>
 <body>
     <canvas id="sparkle-canvas"></canvas>
@@ -140,6 +140,10 @@
                     <button class="btn btn-close" style="padding: 6px 12px; font-size: 0.8rem;" onclick="resetNoteColor()">Rengi Sıfırla</button>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px;">
+                    <button class="btn btn-keep-convert" onclick="convertActiveNoteToTodo()" title="Notun her satırını onay kutulu bir To-Do listesine çevir">
+                        <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
+                        Onay Kutularını Göster
+                    </button>
                     <button class="btn btn-close" onclick="if(currentEditingNoteId) exportNoteToPdf(currentEditingNoteId)" title="Bu Notu PDF Olarak Kaydet">
                         <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                         PDF
@@ -183,6 +187,10 @@
                         <button class="btn btn-close modal-header-undo-redo" onclick="redoAction()" title="İşlemi yinele (Ctrl+Y)">
                             <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>
                             Yinele
+                        </button>
+                        <button class="btn btn-keep-convert" onclick="if(currentEditingProjectId) convertTodoToNote(currentEditingProjectId)" title="Listedeki maddeleri düz yazılı nota çevir (Onay kutularını gizle)">
+                            <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M16 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11l5-5V5a2 2 0 0 0-2-2Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/><path d="M8 10h6"/><path d="M8 14h8"/></svg>
+                            Nota Çevir
                         </button>
                         <button class="btn btn-close" onclick="if(currentEditingProjectId) exportProjectToPdf(currentEditingProjectId)" title="Bu Projeyi PDF Olarak Kaydet">
                             <svg class="icon-svg icon-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -400,19 +408,28 @@
         </div>
     </div>
 
+    <!-- KEEP DÖNÜŞÜM ONAY / SEÇİM DİYALOĞU -->
+    <div id="keep-dialog-overlay" class="keep-dialog-overlay" onclick="closeKeepChoiceDialog(null)">
+        <div class="keep-dialog-box" onclick="event.stopPropagation()">
+            <div class="keep-dialog-title" id="keep-dialog-title"></div>
+            <div class="keep-dialog-message" id="keep-dialog-message"></div>
+            <div class="keep-dialog-actions" id="keep-dialog-actions"></div>
+        </div>
+    </div>
+
     <!-- BİLGİLENDİRME TOAST'U -->
     <div id="toast" class="toast-notification"></div>
 
 
     <!-- MODÜLER JAVASCRIPT MOTORLARI -->
-    <script src="js/state.js?v=2.5.0"></script>
-    <script src="js/effects.js?v=2.5.0"></script>
-    <script src="js/export.js?v=2.5.0"></script>
-    <script src="js/notes.js?v=2.5.0"></script>
-    <script src="js/projects.js?v=2.5.0"></script>
-    <script src="js/pip.js?v=2.5.0"></script>
-    <script src="js/highlighter.js?v=2.5.0"></script>
-    <script src="js/sync.js?v=2.5.0"></script>
-    <script src="js/app.js?v=2.5.0"></script>
+    <script src="js/state.js?v=2.6.0"></script>
+    <script src="js/effects.js?v=2.6.0"></script>
+    <script src="js/export.js?v=2.6.0"></script>
+    <script src="js/notes.js?v=2.6.0"></script>
+    <script src="js/projects.js?v=2.6.0"></script>
+    <script src="js/pip.js?v=2.6.0"></script>
+    <script src="js/highlighter.js?v=2.6.0"></script>
+    <script src="js/sync.js?v=2.6.0"></script>
+    <script src="js/app.js?v=2.6.0"></script>
 </body>
 </html>
