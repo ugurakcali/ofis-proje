@@ -66,8 +66,7 @@
 // Uygulama Başlatma ve Yaşam Döngüsü Dinleyicisi
 function initMimzApp() {
     applyTheme();
-    initAmbientDust();
-    buildColorPicker();
+    if (typeof initEffectsEngine === 'function') initEffectsEngine();
     initProjects();
     loadOfficeNotes();
     initSyncEngine();

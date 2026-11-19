@@ -518,6 +518,8 @@ function exportAllToPdf() {
 }
 
 /* ===== BAŞLIK DIŞA AKTAR (EXPORT) MENÜSÜ POPOVER MOTORU ===== */
+let isExportMenuOpen = false;
+
 function buildExportMenuPopover() {
     if (document.getElementById('export-menu-popover')) return;
     const el = document.createElement('div');
@@ -571,15 +573,18 @@ function toggleExportMenu(btnEl, event) {
     `;
 
     positionFloatingPopover(popover, btnEl, 230, 180);
+    isExportMenuOpen = true;
 }
 
 function closeExportMenu() {
     const popover = document.getElementById('export-menu-popover');
     if (popover) popover.classList.remove('show');
+    isExportMenuOpen = false;
 }
 
 ['mousedown', 'touchstart'].forEach(evtName => {
     window.addEventListener(evtName, (e) => {
+        if (!isExportMenuOpen) return;
         const popover = document.getElementById('export-menu-popover');
         if (popover && popover.classList.contains('show') && !e.target.closest('#export-menu-popover') && !e.target.closest('.export-btn')) {
             closeExportMenu();

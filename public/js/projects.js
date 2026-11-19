@@ -61,11 +61,31 @@ function initProjects() {
         }
 
 
-        function renderProjects() {
+        let backgroundProjectsRenderTimer = null;
+
+        function scheduleBackgroundProjectsRender(delay = 250) {
+            if (backgroundProjectsRenderTimer) clearTimeout(backgroundProjectsRenderTimer);
+            backgroundProjectsRenderTimer = setTimeout(() => {
+                backgroundProjectsRenderTimer = null;
+                renderProjects({ skipPip: true });
+            }, delay);
+        }
+
+        function flushBackgroundProjectsRender() {
+            if (backgroundProjectsRenderTimer) {
+                clearTimeout(backgroundProjectsRenderTimer);
+                backgroundProjectsRenderTimer = null;
+                renderProjects();
+                return true;
+            }
+            return false;
+        }
+
+        function renderProjects(opts = {}) {
             const container = document.getElementById('projects-container');
             const breadcrumb = document.getElementById('breadcrumb-container');
             container.innerHTML = '';
-            let activeProjects = projects.filter(p => {
+            const activeProjects = projects.filter(p => {
                 const projCategory = p.category || 'genel';
                 const categoryMatch = appMode === 'ofis' ? projCategory === 'ofis' : projCategory !== 'ofis';
                 const statusMatch = currentTab === 'active' ? !p.isArchived : p.isArchived;
@@ -99,9 +119,34 @@ function initProjects() {
                 `;
             }
 
+            let knownFolders = [];
+            const rootFrag = document.createDocumentFragment();
+
             // 1. MASAÜSTÜ KLASÖRLERİ BÖLÜMÜ (Yalnızca Ana Ekrandayken gösterilir)
             if (!currentViewFolder) {
-                const knownFolders = getAllKnownFolders();
+                knownFolders = getAllKnownFolders();
+                const showArchived = currentTab !== 'active';
+
+                // Tek O(P+N) geçişiyle klasör dosya sayılarını hesapla
+                const folderProjectCounts = new Map();
+                for (let i = 0; i < projects.length; i++) {
+                    const p = projects[i];
+                    if (Boolean(p.isArchived) !== showArchived) continue;
+                    const f = (p.folder || '').trim();
+                    if (f && f !== 'Ana Ekran') {
+                        folderProjectCounts.set(f, (folderProjectCounts.get(f) || 0) + 1);
+                    }
+                }
+                const folderNoteCounts = new Map();
+                for (let i = 0; i < officeNotes.length; i++) {
+                    const n = officeNotes[i];
+                    if (Boolean(n.isArchived) !== showArchived) continue;
+                    const f = (n.folder || '').trim();
+                    if (f && f !== 'Ana Ekran') {
+                        folderNoteCounts.set(f, (folderNoteCounts.get(f) || 0) + 1);
+                    }
+                }
+
                 const foldersSection = document.createElement('div');
                 foldersSection.className = 'desktop-folders-container';
                 foldersSection.innerHTML = `
@@ -127,9 +172,10 @@ function initProjects() {
                         </div>
                     `;
                 } else {
+                    const foldersFrag = document.createDocumentFragment();
                     knownFolders.forEach(f => {
-                        const pCount = projects.filter(p => (p.folder || '').trim() === f && (currentTab === 'active' ? !p.isArchived : p.isArchived)).length;
-                        const nCount = officeNotes.filter(n => (n.folder || '').trim() === f && (currentTab === 'active' ? !n.isArchived : n.isArchived)).length;
+                        const pCount = folderProjectCounts.get(f) || 0;
+                        const nCount = folderNoteCounts.get(f) || 0;
                         const totalCount = pCount + nCount;
 
                         const folderCard = document.createElement('div');
@@ -152,11 +198,12 @@ function initProjects() {
                             <div class="folder-card-name">${escapeHtml(f)}</div>
                             <div class="folder-card-count">${totalCount} dosya${pCount > 0 && nCount > 0 ? ` (${pCount} proje, ${nCount} not)` : ''}</div>
                         `;
-                        foldersGrid.appendChild(folderCard);
+                        foldersFrag.appendChild(folderCard);
                     });
+                    foldersGrid.appendChild(foldersFrag);
                 }
                 foldersSection.appendChild(foldersGrid);
-                container.appendChild(foldersSection);
+                rootFrag.appendChild(foldersSection);
 
                 // Ana Ekran Dosyaları Başlığı
                 const filesHeader = document.createElement('div');
@@ -167,7 +214,7 @@ function initProjects() {
                         ${appMode === 'ruhsat' ? 'Ana Ekrandaki Ruhsat ve İmar Föyleri' : 'Ana Ekrandaki To-Do Projeleri'}
                     </div>
                 `;
-                container.appendChild(filesHeader);
+                rootFrag.appendChild(filesHeader);
             }
 
             const itemsToRender = currentViewFolder 
@@ -198,18 +245,20 @@ function initProjects() {
                     emptyDiv.innerHTML = `
                         <div style="font-size: 2.2rem; margin-bottom: 12px;">🏛️</div>
                         <h3 style="font-size: 1.15rem; margin-bottom: 8px;">${appMode === 'ruhsat' ? 'Ana Ekranda Ruhsat / İmar Föyü Bulunmuyor' : 'Ana Ekranda Proje veya To-Do Bulunmuyor'}</h3>
-                        <p style="opacity: 0.75; font-size: 0.9rem; margin-bottom: 16px;">${getAllKnownFolders().length > 0 ? 'Mevcut dosyalarınız yukarıdaki klasörlerin içinde yer alıyor olabilir. Ana ekrana yeni bir dosya eklemek için butona tıklayın.' : (appMode === 'ruhsat' ? '131 maddelik ve 12 bölümlü Kepez Belediyesi & PAİY kontrol listesini oluşturmak için butona tıklayın.' : 'Yeni bir liste eklemek için butona tıklayın.')}</p>
+                        <p style="opacity: 0.75; font-size: 0.9rem; margin-bottom: 16px;">${knownFolders.length > 0 ? 'Mevcut dosyalarınız yukarıdaki klasörlerin içinde yer alıyor olabilir. Ana ekrana yeni bir dosya eklemek için butona tıklayın.' : (appMode === 'ruhsat' ? '131 maddelik ve 12 bölümlü Kepez Belediyesi & PAİY kontrol listesini oluşturmak için butona tıklayın.' : 'Yeni bir liste eklemek için butona tıklayın.')}</p>
                         <button class="btn-main" onclick="${appMode === 'ruhsat' ? 'createNewProject(\'full\')' : 'createNewProject(\'blank\', \'ofis\')'}">+ ${appMode === 'ruhsat' ? 'Yeni Ruhsat / İmar Föyü Ekle' : 'Yeni To-Do Ekle'}</button>
                     `;
                 }
                 projectsGrid.appendChild(emptyDiv);
-                container.appendChild(projectsGrid);
-                if (currentPipProjectId) renderPipContent();
+                rootFrag.appendChild(projectsGrid);
+                container.appendChild(rootFrag);
+                if (!opts.skipPip && currentPipProjectId) renderPipContent();
                 return;
             }
 
             itemsToRender.sort((a, b) => (a.isPinned !== b.isPinned ? (a.isPinned ? -1 : 1) : b.id - a.id));
 
+            const projectsFrag = document.createDocumentFragment();
             itemsToRender.forEach(project => {
                 const card = document.createElement('div');
                 card.className = 'project-card glitter-frame';
@@ -225,7 +274,7 @@ function initProjects() {
 
                 card.onclick = (e) => {
                     if (!e.target.closest('button')) {
-                        triggerSparkleBurst(e.clientX, e.clientY, 36, { burstSpeed: 5.2 });
+                        triggerSparkleBurst(e.clientX, e.clientY, 16, { burstSpeed: 4.5 });
                         openModal(project.id);
                     }
                 };
@@ -280,11 +329,13 @@ function initProjects() {
                     ` : ''}
                     <div class="project-card-date">${project.createdAt ? ('Oluşturma: ' + project.createdAt) : ''}${project.updatedAt ? (project.createdAt ? ' · Güncelleme: ' : 'Güncelleme: ') + project.updatedAt : ''}</div>
                 `;
-                projectsGrid.appendChild(card);
+                projectsFrag.appendChild(card);
             });
 
-            container.appendChild(projectsGrid);
-            if (currentPipProjectId) renderPipContent();
+            projectsGrid.appendChild(projectsFrag);
+            rootFrag.appendChild(projectsGrid);
+            container.appendChild(rootFrag);
+            if (!opts.skipPip && currentPipProjectId) renderPipContent();
         }
 
         function createNewProject(type, category = 'genel') {
@@ -356,6 +407,7 @@ function initProjects() {
                 }
             }
             document.getElementById('modal-overlay').style.display = 'flex';
+            if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
             renderTasks();
         }
 
@@ -375,7 +427,7 @@ function initProjects() {
                         project.folder = newF;
                         if (newF !== 'Ana Ekran' && !customFolders.includes(newF)) {
                             customFolders.push(newF);
-                            saveCustomFolders();
+                            saveCustomFolders(true);
                         }
                         project.updatedAt = getFormattedDate();
                         saveProjects();
@@ -383,9 +435,12 @@ function initProjects() {
                     }
                 }
             }
+            if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(false);
+            flushBackgroundProjectsRender();
             document.getElementById('modal-overlay').style.display = 'none';
             currentEditingProjectId = null;
             modalSubtaskAdderOpen.clear();
+            if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
         }
 
         function resetProjectColor() { applyProjectColor('#85b88f'); }
@@ -668,15 +723,22 @@ function initProjects() {
         function renderTasks() {
             const project = projects.find(p => p.id === currentEditingProjectId);
             const container = document.getElementById('modal-tasks-container');
-            container.innerHTML = '';
-            if (!project || !project.tasks) return;
+            if (!project || !project.tasks) {
+                container.innerHTML = '';
+                delete container.dataset.ruhsatProjId;
+                return;
+            }
 
             if (project.isRuhsat) {
                 renderRuhsatChecklist(project, container);
                 return;
             }
 
+            delete container.dataset.ruhsatProjId;
+            container.innerHTML = '';
+
             const totalTasks = project.tasks.length;
+            const frag = document.createDocumentFragment();
 
             project.tasks.forEach((task, index) => {
                 const el = document.createElement('div');
@@ -802,8 +864,9 @@ function initProjects() {
                     document.querySelectorAll('.task-item').forEach(i => i.classList.remove('drag-over'));
                 };
 
-                container.appendChild(el);
+                frag.appendChild(el);
             });
+            container.appendChild(frag);
         }
 
         /* ===== GÖREV İKONU SEÇİCİ (TRANSPARAN BUZLU CAM VE ÇİZGİSEL İKONLAR) ===== */
@@ -886,6 +949,7 @@ function initProjects() {
 
         ['mousedown', 'touchstart'].forEach(evtName => {
             window.addEventListener(evtName, (e) => {
+                if (emojiPickerTargetIndex === null) return;
                 const popover = document.getElementById('emoji-picker-popover');
                 if (popover && popover.classList.contains('show') && !e.target.closest('#emoji-picker-popover') && !e.target.closest('.btn-task-emoji')) {
                     closeEmojiPicker();
@@ -948,33 +1012,42 @@ function initProjects() {
             }
         }
 
-        function toggleColorPicker() { document.getElementById('color-picker-wrapper').classList.toggle('active'); }
+        function toggleColorPicker() {
+            buildColorPicker();
+            document.getElementById('color-picker-wrapper').classList.toggle('active');
+        }
 
+        let activeProjectColorDot = null;
         function buildColorPicker() {
             const picker = document.getElementById('color-picker');
-            picker.innerHTML = '';
+            if (!picker || picker.childElementCount > 0) return;
             const hues = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240, 255, 270, 285, 300, 315, 330, 345];
             const saturations = [45, 65];
             const lightneses = [25, 40, 60, 75, 88];
-            const colors = [];
-            
+            const frag = document.createDocumentFragment();
+
             hues.forEach(h => {
                 saturations.forEach(s => {
-                    lightneses.forEach(l => { colors.push(`hsl(${h}, ${s}%, ${l}%)`); });
+                    lightneses.forEach(l => {
+                        const col = `hsl(${h}, ${s}%, ${l}%)`;
+                        const dot = document.createElement('div');
+                        dot.className = 'color-dot';
+                        dot.style.backgroundColor = col;
+                        dot.dataset.color = col;
+                        frag.appendChild(dot);
+                    });
                 });
             });
-            
-            colors.forEach(col => {
-                const dot = document.createElement('div');
-                dot.className = 'color-dot';
-                dot.style.backgroundColor = col;
-                dot.onclick = () => {
-                    applyProjectColor(col);
-                    document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
-                    dot.classList.add('active');
-                };
-                picker.appendChild(dot);
-            });
+
+            picker.appendChild(frag);
+            picker.onclick = (e) => {
+                const dot = e.target.closest('.color-dot');
+                if (!dot || !dot.dataset.color) return;
+                applyProjectColor(dot.dataset.color);
+                if (activeProjectColorDot) activeProjectColorDot.classList.remove('active');
+                dot.classList.add('active');
+                activeProjectColorDot = dot;
+            };
         }
 
         function applyProjectColor(color) {
@@ -1202,6 +1275,7 @@ function initProjects() {
 
         ['mousedown', 'touchstart'].forEach(evtName => {
             window.addEventListener(evtName, (e) => {
+                if (activeMenuFolder === null) return;
                 const popover = document.getElementById('folder-menu-popover');
                 if (popover && popover.classList.contains('show') && !e.target.closest('#folder-menu-popover') && !e.target.closest('.folder-card-menu-btn')) {
                     closeFolderMenu();
@@ -1352,6 +1426,7 @@ function initProjects() {
 
         ['mousedown', 'touchstart'].forEach(evtName => {
             window.addEventListener(evtName, (e) => {
+                if (cardMenuTargetId === null) return;
                 const popover = document.getElementById('card-menu-popover');
                 if (popover && popover.classList.contains('show') && !e.target.closest('#card-menu-popover') && !e.target.closest('.card-menu-btn') && !e.target.closest('.note-card-menu-btn')) {
                     closeCardMenu();
@@ -1365,8 +1440,8 @@ function initProjects() {
         }
 
         function cardMenuSaveAndRefresh() {
-            if (cardMenuTargetType === 'project') { saveProjects(); renderProjects(); renderPipContent(); }
-            else { saveOfficeNotes(); renderOfficeNotes(); renderPipContent(); }
+            if (cardMenuTargetType === 'project') { saveProjects(); renderProjects({ skipPip: true }); renderPipContent(); }
+            else { saveOfficeNotes(); renderOfficeNotes(true); renderPipContent(); }
         }
 
         function cardMenuMoveToFolder() {
@@ -1382,7 +1457,7 @@ function initProjects() {
             item.folder = dest;
             if (dest !== 'Ana Ekran' && !customFolders.includes(dest)) {
                 customFolders.push(dest);
-                saveCustomFolders();
+                saveCustomFolders(true);
             }
             if (cardMenuTargetType === 'project') item.updatedAt = getFormattedDate();
             else item.updatedAt = getFormattedDate();
@@ -1439,8 +1514,8 @@ function initProjects() {
         }
 
         function cardMenuSaveAndRefreshForType(type) {
-            if (type === 'project') { saveProjects(); renderProjects(); renderPipContent(); }
-            else { saveOfficeNotes(); renderOfficeNotes(); renderPipContent(); }
+            if (type === 'project') { saveProjects(); renderProjects({ skipPip: true }); renderPipContent(); }
+            else { saveOfficeNotes(); renderOfficeNotes(true); renderPipContent(); }
         }
 
 
@@ -1448,100 +1523,87 @@ function initProjects() {
         var ruhsatSearchQuery = '';
         var ruhsatActiveFilter = 'all'; // 'all', 'incomplete', 'completed'
         var ruhsatCollapsedSections = new Set();
+        let ruhsatSearchTimer = null;
 
-        function escapeHtml(text) {
-            if (!text && text !== 0) return '';
-            return String(text)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
+        function computeRuhsatStats(project) {
+            let totalCriteria = 0, doneCriteria = 0;
+            const tasks = project && project.tasks ? project.tasks : [];
+            for (let i = 0; i < tasks.length; i++) {
+                const subs = tasks[i].subtasks;
+                if (subs) {
+                    for (let j = 0; j < subs.length; j++) {
+                        totalCriteria++;
+                        if (subs[j].completed) doneCriteria++;
+                    }
+                }
+            }
+            const totalPct = totalCriteria > 0 ? Math.round((doneCriteria / totalCriteria) * 100) : 0;
+            return { totalCriteria, doneCriteria, totalPct };
         }
 
-        function renderRuhsatChecklist(project, container) {
-            project.metadata = project.metadata || {};
-            const meta = project.metadata;
+        function updateRuhsatToolbarStats(project) {
+            const { totalCriteria, doneCriteria, totalPct } = computeRuhsatStats(project);
+            const allBtn = document.getElementById('ruhsat-btn-all');
+            const incBtn = document.getElementById('ruhsat-btn-incomplete');
+            const comBtn = document.getElementById('ruhsat-btn-completed');
+            const togBtn = document.getElementById('ruhsat-btn-toggle-all');
+            const badgeEl = document.getElementById('ruhsat-progress-badge');
 
-            // Toplam kriter ve tamamlanan sayısı
-            let totalCriteria = 0, doneCriteria = 0;
-            project.tasks.forEach(sec => {
-                if (sec.subtasks) {
-                    sec.subtasks.forEach(st => {
-                        totalCriteria++;
-                        if (st.completed) doneCriteria++;
-                    });
-                }
-            });
-            const totalPct = totalCriteria > 0 ? Math.round((doneCriteria / totalCriteria) * 100) : 0;
+            if (allBtn) {
+                allBtn.textContent = `Tümü (${totalCriteria})`;
+                allBtn.classList.toggle('active', ruhsatActiveFilter === 'all');
+            }
+            if (incBtn) {
+                incBtn.textContent = `Eksik Kalanlar (${totalCriteria - doneCriteria})`;
+                incBtn.classList.toggle('active', ruhsatActiveFilter === 'incomplete');
+            }
+            if (comBtn) {
+                comBtn.textContent = `Tamamlananlar (${doneCriteria})`;
+                comBtn.classList.toggle('active', ruhsatActiveFilter === 'completed');
+            }
+            if (togBtn) {
+                const totalSecs = (project && project.tasks) ? project.tasks.length : 12;
+                togBtn.textContent = ruhsatCollapsedSections.size >= totalSecs ? 'Tümünü Aç' : 'Tümünü Kapat';
+            }
+            if (badgeEl) {
+                badgeEl.textContent = `İlerleme: %${totalPct} (${doneCriteria} / ${totalCriteria})`;
+            }
+        }
 
-            let html = '<div class="ruhsat-container">';
+        function renderRuhsatSections(project) {
+            const wrapper = document.getElementById('ruhsat-sections-wrapper');
+            if (!wrapper || !project) return;
 
-            // 1. Proje Künyesi (Metadata Grid)
-            html += `
-                <div class="ruhsat-meta-grid">
-                    <div class="ruhsat-meta-item">
-                        <label>Proje Adı / Sahibi</label>
-                        <input type="text" class="ruhsat-meta-input" value="${escapeHtml(meta.projeAdi || '')}" placeholder="Örn: Konut Projesi / Ahmet Yılmaz" oninput="updateRuhsatMetadata('projeAdi', this.value)">
-                    </div>
-                    <div class="ruhsat-meta-item">
-                        <label>Ada / Parsel</label>
-                        <input type="text" class="ruhsat-meta-input" value="${escapeHtml(meta.adaParsel || '')}" placeholder="Örn: 101 / 5" oninput="updateRuhsatMetadata('adaParsel', this.value)">
-                    </div>
-                    <div class="ruhsat-meta-item">
-                        <label>Tarih / Revizyon</label>
-                        <input type="text" class="ruhsat-meta-input" value="${escapeHtml(meta.tarih || '')}" placeholder="Örn: 12.09.2026 Rev:1" oninput="updateRuhsatMetadata('tarih', this.value)">
-                    </div>
-                    <div class="ruhsat-meta-item">
-                        <label>Proje Müellifi / Mimar</label>
-                        <input type="text" class="ruhsat-meta-input" value="${escapeHtml(meta.mimar || '')}" placeholder="Mimar Adı..." oninput="updateRuhsatMetadata('mimar', this.value)">
-                    </div>
-                </div>
-            `;
-
-            // 2. Arama ve Filtre Araç Çubuğu
-            html += `
-                <div class="ruhsat-toolbar">
-                    <div class="ruhsat-search-box">
-                        <svg class="ruhsat-search-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" class="ruhsat-search-input" id="ruhsat-filter-input" placeholder="🔍 131 kriter içinde anlık ara (örn: asansör, yangın, sığınak, rampa, emsal)..." value="${escapeHtml(ruhsatSearchQuery)}" oninput="handleRuhsatSearch(this.value)">
-                    </div>
-                    <div class="ruhsat-filter-group">
-                        <button class="btn-ruhsat-filter ${ruhsatActiveFilter === 'all' ? 'active' : ''}" onclick="setRuhsatFilter('all')">Tümü (${totalCriteria})</button>
-                        <button class="btn-ruhsat-filter ${ruhsatActiveFilter === 'incomplete' ? 'active' : ''}" onclick="setRuhsatFilter('incomplete')">Eksik Kalanlar (${totalCriteria - doneCriteria})</button>
-                        <button class="btn-ruhsat-filter ${ruhsatActiveFilter === 'completed' ? 'active' : ''}" onclick="setRuhsatFilter('completed')">Tamamlananlar (${doneCriteria})</button>
-                        <button class="btn-ruhsat-filter" onclick="toggleAllRuhsatSections()" title="Tüm bölümleri aç veya daralt">${ruhsatCollapsedSections.size >= (project.tasks?.length || 12) ? 'Tümünü Aç' : 'Tümünü Kapat'}</button>
-                    </div>
-                    <div class="ruhsat-progress-badge">
-                        İlerleme: %${totalPct} (${doneCriteria} / ${totalCriteria})
-                    </div>
-                </div>
-            `;
-
-            // 3. Bölümler (Section Cards)
             const queryClean = (ruhsatSearchQuery || '').trim().toLowerCase();
+            const searchRegex = queryClean ? new RegExp('(' + escapeRegex(queryClean) + ')', 'gi') : null;
+            let html = '';
 
             project.tasks.forEach((sec, sIdx) => {
                 const subtasks = sec.subtasks || [];
                 const secTotal = subtasks.length;
-                const secDone = subtasks.filter(st => st.completed).length;
+                let secDone = 0;
+                for (let k = 0; k < secTotal; k++) {
+                    if (subtasks[k].completed) secDone++;
+                }
                 const secPct = secTotal > 0 ? Math.round((secDone / secTotal) * 100) : 0;
                 const isSecDone = secTotal > 0 && secDone === secTotal;
                 const isCollapsed = ruhsatCollapsedSections.has(sIdx);
+                const secMatchesQuery = queryClean ? (sec.text || '').toLowerCase().includes(queryClean) : false;
 
                 // Filtreleme
-                let visibleSubtasks = subtasks.map((st, iIdx) => ({ st, iIdx })).filter(({ st }) => {
-                    if (ruhsatActiveFilter === 'incomplete' && st.completed) return false;
-                    if (ruhsatActiveFilter === 'completed' && !st.completed) return false;
-                    if (queryClean) {
+                const visibleSubtasks = [];
+                for (let iIdx = 0; iIdx < subtasks.length; iIdx++) {
+                    const st = subtasks[iIdx];
+                    if (ruhsatActiveFilter === 'incomplete' && st.completed) continue;
+                    if (ruhsatActiveFilter === 'completed' && !st.completed) continue;
+                    if (queryClean && !secMatchesQuery) {
                         const matchDesc = (st.desc || st.text || '').toLowerCase().includes(queryClean);
                         const matchNote = (st.note || '').toLowerCase().includes(queryClean);
                         const matchNo = (st.no || '').toLowerCase().includes(queryClean);
-                        const matchSec = (sec.text || '').toLowerCase().includes(queryClean);
-                        if (!matchDesc && !matchNote && !matchNo && !matchSec) return false;
+                        if (!matchDesc && !matchNote && !matchNo) continue;
                     }
-                    return true;
-                });
+                    visibleSubtasks.push({ st, iIdx });
+                }
 
                 // Eğer arama yapılmış ve bu bölümde hiçbir eşleşme yoksa bölümü gizle
                 if (queryClean && visibleSubtasks.length === 0) {
@@ -1574,17 +1636,18 @@ function initProjects() {
                 if (visibleSubtasks.length === 0) {
                     html += `<tr><td colspan="5" style="text-align:center; padding:16px; opacity:0.6;">Bu filtreye uygun kriter maddesi bulunmuyor.</td></tr>`;
                 } else {
-                    visibleSubtasks.forEach(({ st: item, iIdx }) => {
+                    for (let v = 0; v < visibleSubtasks.length; v++) {
+                        const item = visibleSubtasks[v].st;
+                        const iIdx = visibleSubtasks[v].iIdx;
                         let descFormatted = escapeHtml(item.desc || item.text || '');
-                        if (queryClean) {
-                            const reg = new RegExp('(' + escapeRegex(queryClean) + ')', 'gi');
-                            descFormatted = descFormatted.replace(reg, '<mark>$1</mark>');
+                        if (searchRegex) {
+                            descFormatted = descFormatted.replace(searchRegex, '<mark>$1</mark>');
                         }
 
                         html += `
                             <tr class="ruhsat-row ${item.completed ? 'checked-row' : ''}">
                                 <td style="width:44px; text-align:center;">
-                                    <input type="checkbox" ${item.completed ? 'checked' : ''} onchange="toggleRuhsatSubtask(${sIdx}, ${iIdx}, this.checked)">
+                                    <input type="checkbox" ${item.completed ? 'checked' : ''} onchange="toggleRuhsatSubtask(${sIdx}, ${iIdx}, this.checked, this)">
                                 </td>
                                 <td style="width:54px; text-align:center;">
                                     <span class="ruhsat-no-badge">${escapeHtml(item.no || (iIdx + 1).toString())}</span>
@@ -1600,7 +1663,7 @@ function initProjects() {
                                 </td>
                             </tr>
                         `;
-                    });
+                    }
                 }
 
                 html += `
@@ -1619,11 +1682,79 @@ function initProjects() {
                 </div>
             `;
 
-            html += '</div>';
-            container.innerHTML = html;
+            wrapper.innerHTML = html;
         }
 
-        function toggleRuhsatSubtask(secIdx, itemIdx, isChecked) {
+        function renderRuhsatChecklist(project, container) {
+            project.metadata = project.metadata || {};
+            const meta = project.metadata;
+
+            const existingWrapper = document.getElementById('ruhsat-sections-wrapper');
+            if (existingWrapper && container.dataset.ruhsatProjId === String(project.id)) {
+                const syncMetaField = (id, val) => {
+                    const inp = document.getElementById(id);
+                    if (inp && document.activeElement !== inp) inp.value = val || '';
+                };
+                syncMetaField('ruhsat-meta-projeAdi', meta.projeAdi);
+                syncMetaField('ruhsat-meta-adaParsel', meta.adaParsel);
+                syncMetaField('ruhsat-meta-tarih', meta.tarih);
+                syncMetaField('ruhsat-meta-mimar', meta.mimar);
+                const searchInp = document.getElementById('ruhsat-filter-input');
+                if (searchInp && document.activeElement !== searchInp) {
+                    searchInp.value = ruhsatSearchQuery || '';
+                }
+                updateRuhsatToolbarStats(project);
+                renderRuhsatSections(project);
+                return;
+            }
+
+            container.dataset.ruhsatProjId = String(project.id);
+            const { totalCriteria, doneCriteria, totalPct } = computeRuhsatStats(project);
+
+            const html = `
+                <div class="ruhsat-container">
+                    <div class="ruhsat-meta-grid">
+                        <div class="ruhsat-meta-item">
+                            <label>Proje Adı / Sahibi</label>
+                            <input type="text" id="ruhsat-meta-projeAdi" class="ruhsat-meta-input" value="${escapeHtml(meta.projeAdi || '')}" placeholder="Örn: Konut Projesi / Ahmet Yılmaz" oninput="updateRuhsatMetadata('projeAdi', this.value)">
+                        </div>
+                        <div class="ruhsat-meta-item">
+                            <label>Ada / Parsel</label>
+                            <input type="text" id="ruhsat-meta-adaParsel" class="ruhsat-meta-input" value="${escapeHtml(meta.adaParsel || '')}" placeholder="Örn: 101 / 5" oninput="updateRuhsatMetadata('adaParsel', this.value)">
+                        </div>
+                        <div class="ruhsat-meta-item">
+                            <label>Tarih / Revizyon</label>
+                            <input type="text" id="ruhsat-meta-tarih" class="ruhsat-meta-input" value="${escapeHtml(meta.tarih || '')}" placeholder="Örn: 12.09.2026 Rev:1" oninput="updateRuhsatMetadata('tarih', this.value)">
+                        </div>
+                        <div class="ruhsat-meta-item">
+                            <label>Proje Müellifi / Mimar</label>
+                            <input type="text" id="ruhsat-meta-mimar" class="ruhsat-meta-input" value="${escapeHtml(meta.mimar || '')}" placeholder="Mimar Adı..." oninput="updateRuhsatMetadata('mimar', this.value)">
+                        </div>
+                    </div>
+                    <div class="ruhsat-toolbar">
+                        <div class="ruhsat-search-box">
+                            <svg class="ruhsat-search-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                            <input type="text" class="ruhsat-search-input" id="ruhsat-filter-input" placeholder="🔍 131 kriter içinde anlık ara (örn: asansör, yangın, sığınak, rampa, emsal)..." value="${escapeHtml(ruhsatSearchQuery)}" oninput="handleRuhsatSearch(this.value)">
+                        </div>
+                        <div class="ruhsat-filter-group">
+                            <button id="ruhsat-btn-all" class="btn-ruhsat-filter ${ruhsatActiveFilter === 'all' ? 'active' : ''}" onclick="setRuhsatFilter('all')">Tümü (${totalCriteria})</button>
+                            <button id="ruhsat-btn-incomplete" class="btn-ruhsat-filter ${ruhsatActiveFilter === 'incomplete' ? 'active' : ''}" onclick="setRuhsatFilter('incomplete')">Eksik Kalanlar (${totalCriteria - doneCriteria})</button>
+                            <button id="ruhsat-btn-completed" class="btn-ruhsat-filter ${ruhsatActiveFilter === 'completed' ? 'active' : ''}" onclick="setRuhsatFilter('completed')">Tamamlananlar (${doneCriteria})</button>
+                            <button id="ruhsat-btn-toggle-all" class="btn-ruhsat-filter" onclick="toggleAllRuhsatSections()" title="Tüm bölümleri aç veya daralt">${ruhsatCollapsedSections.size >= (project.tasks?.length || 12) ? 'Tümünü Aç' : 'Tümünü Kapat'}</button>
+                        </div>
+                        <div id="ruhsat-progress-badge" class="ruhsat-progress-badge">
+                            İlerleme: %${totalPct} (${doneCriteria} / ${totalCriteria})
+                        </div>
+                    </div>
+                    <div id="ruhsat-sections-wrapper"></div>
+                </div>
+            `;
+
+            container.innerHTML = html;
+            renderRuhsatSections(project);
+        }
+
+        function toggleRuhsatSubtask(secIdx, itemIdx, isChecked, checkboxEl) {
             const project = projects.find(p => p.id === currentEditingProjectId);
             if (!project || !project.tasks || !project.tasks[secIdx]) return;
             recordState();
@@ -1634,10 +1765,37 @@ function initProjects() {
             }
             project.updatedAt = getFormattedDate();
             saveProjects();
-            renderProjects();
-            renderTasks();
+            scheduleBackgroundProjectsRender();
+
+            if (ruhsatActiveFilter === 'all' && checkboxEl) {
+                const row = checkboxEl.closest('tr.ruhsat-row');
+                if (row) {
+                    row.classList.toggle('checked-row', isChecked);
+                    const descEl = row.querySelector('.ruhsat-desc-text');
+                    if (descEl) descEl.classList.toggle('completed', isChecked);
+                }
+                const secCard = document.getElementById('ruhsat-sec-' + secIdx);
+                if (secCard && sec.subtasks) {
+                    const secTotal = sec.subtasks.length;
+                    let secDone = 0;
+                    for (let i = 0; i < secTotal; i++) {
+                        if (sec.subtasks[i].completed) secDone++;
+                    }
+                    const secPct = secTotal > 0 ? Math.round((secDone / secTotal) * 100) : 0;
+                    const secBadge = secCard.querySelector('.ruhsat-section-badge');
+                    if (secBadge) {
+                        secBadge.textContent = `${secDone} / ${secTotal} (%${secPct})`;
+                        secBadge.classList.toggle('completed', secTotal > 0 && secDone === secTotal);
+                    }
+                }
+                updateRuhsatToolbarStats(project);
+            } else {
+                updateRuhsatToolbarStats(project);
+                renderRuhsatSections(project);
+            }
+
             if (isChecked && typeof triggerSparkleBurst === 'function') {
-                triggerSparkleBurst(window.innerWidth / 2, window.innerHeight / 2, 28);
+                triggerSparkleBurst(window.innerWidth / 2, window.innerHeight / 2, 16);
             }
         }
 
@@ -1666,7 +1824,7 @@ function initProjects() {
                 item.text = (item.no ? item.no + '. ' : '') + newDesc.trim();
                 project.updatedAt = getFormattedDate();
                 saveProjects();
-                renderTasks();
+                renderRuhsatSections(project);
             }
         }
 
@@ -1690,8 +1848,9 @@ function initProjects() {
             sec.completed = false;
             project.updatedAt = getFormattedDate();
             saveProjects();
-            renderProjects();
-            renderTasks();
+            scheduleBackgroundProjectsRender();
+            updateRuhsatToolbarStats(project);
+            renderRuhsatSections(project);
             showToast("Yeni kriter maddesi eklendi.");
         }
 
@@ -1707,8 +1866,9 @@ function initProjects() {
             }
             project.updatedAt = getFormattedDate();
             saveProjects();
-            renderProjects();
-            renderTasks();
+            scheduleBackgroundProjectsRender();
+            updateRuhsatToolbarStats(project);
+            renderRuhsatSections(project);
             showToast("Kriter silindi. (Geri almak için Ctrl+Z)", "delete");
         }
 
@@ -1728,8 +1888,9 @@ function initProjects() {
             });
             project.updatedAt = getFormattedDate();
             saveProjects();
-            renderProjects();
-            renderTasks();
+            scheduleBackgroundProjectsRender();
+            updateRuhsatToolbarStats(project);
+            renderRuhsatSections(project);
             showToast("Yeni bölüm eklendi.");
         }
 
@@ -1746,28 +1907,32 @@ function initProjects() {
                 if (titleInp) titleInp.value = project.title;
             }
             project.updatedAt = getFormattedDate();
-            saveProjects();
-            renderProjects();
+            if (typeof saveProjectsDebounced === 'function') {
+                saveProjectsDebounced(350);
+            } else {
+                saveProjects();
+            }
+            scheduleBackgroundProjectsRender();
         }
 
         function handleRuhsatSearch(query) {
             ruhsatSearchQuery = query || '';
-            const project = projects.find(p => p.id === currentEditingProjectId);
-            if (project) {
-                renderRuhsatChecklist(project, document.getElementById('modal-tasks-container'));
-                const inp = document.getElementById('ruhsat-filter-input');
-                if (inp) {
-                    inp.focus();
-                    inp.selectionStart = inp.selectionEnd = inp.value.length;
+            if (ruhsatSearchTimer) clearTimeout(ruhsatSearchTimer);
+            ruhsatSearchTimer = setTimeout(() => {
+                ruhsatSearchTimer = null;
+                const project = projects.find(p => p.id === currentEditingProjectId);
+                if (project) {
+                    renderRuhsatSections(project);
                 }
-            }
+            }, 100);
         }
 
         function setRuhsatFilter(filterType) {
             ruhsatActiveFilter = filterType;
             const project = projects.find(p => p.id === currentEditingProjectId);
             if (project) {
-                renderRuhsatChecklist(project, document.getElementById('modal-tasks-container'));
+                updateRuhsatToolbarStats(project);
+                renderRuhsatSections(project);
             }
         }
 
@@ -1782,8 +1947,7 @@ function initProjects() {
             if (secCard) {
                 secCard.classList.toggle('collapsed', ruhsatCollapsedSections.has(sIdx));
             }
-            // Buton etiketini güncelle
-            const allBtn = document.querySelector('.ruhsat-filter-group button[onclick="toggleAllRuhsatSections()"]');
+            const allBtn = document.getElementById('ruhsat-btn-toggle-all');
             if (allBtn) {
                 const project = projects.find(p => p.id === currentEditingProjectId);
                 const total = project && project.tasks ? project.tasks.length : 12;
@@ -1803,7 +1967,22 @@ function initProjects() {
                 project.tasks.forEach((_, idx) => ruhsatCollapsedSections.add(Number(idx)));
                 showToast("Tüm bölümler daraltıldı.", "info");
             }
-            renderRuhsatChecklist(project, document.getElementById('modal-tasks-container'));
+            const cards = document.querySelectorAll('#ruhsat-sections-wrapper .ruhsat-section-card');
+            if (cards.length > 0) {
+                cards.forEach((card) => {
+                    const idStr = card.id || '';
+                    const idx = Number(idStr.replace('ruhsat-sec-', ''));
+                    if (!Number.isNaN(idx)) {
+                        card.classList.toggle('collapsed', ruhsatCollapsedSections.has(idx));
+                    }
+                });
+                const allBtn = document.getElementById('ruhsat-btn-toggle-all');
+                if (allBtn) {
+                    allBtn.textContent = ruhsatCollapsedSections.size >= total ? 'Tümünü Aç' : 'Tümünü Kapat';
+                }
+            } else {
+                renderRuhsatChecklist(project, document.getElementById('modal-tasks-container'));
+            }
         }
 
         function escapeRegex(str) {

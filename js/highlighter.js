@@ -1,6 +1,14 @@
 /* ===== MİMZ OFİS - VURGU (FOSFORLU KALEM) VE ÇİZGİ MOTORU ===== */
         /* VURGU & ÇİZGİ MOTORU */
         const hlToolbar = document.getElementById('highlighter-toolbar');
+        let isHlToolbarVisible = false;
+        let hlSelectionTimer = null;
+
+        function hideHlToolbar() {
+            if (!isHlToolbarVisible) return;
+            hlToolbar.style.display = 'none';
+            isHlToolbarVisible = false;
+        }
 
         hlToolbar.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
         hlToolbar.addEventListener('mouseup', e => { e.stopPropagation(); });
@@ -14,16 +22,23 @@
         });
 
         function handleSelection() {
-            setTimeout(() => {
+            const active = document.activeElement;
+            if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+                hideHlToolbar();
+                return;
+            }
+            if (hlSelectionTimer) clearTimeout(hlSelectionTimer);
+            hlSelectionTimer = setTimeout(() => {
+                hlSelectionTimer = null;
                 const sel = window.getSelection();
                 if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-                    hlToolbar.style.display = 'none';
+                    hideHlToolbar();
                     return;
                 }
 
                 const selectedText = sel.toString().trim();
                 if (!selectedText) {
-                    hlToolbar.style.display = 'none';
+                    hideHlToolbar();
                     return;
                 }
 
@@ -32,7 +47,7 @@
                 if (container.nodeType === Node.TEXT_NODE) container = container.parentElement;
 
                 if (container.isContentEditable || (container.closest && container.closest('[contenteditable="true"]'))) {
-                    hlToolbar.style.display = 'none';
+                    hideHlToolbar();
                     return;
                 }
 
@@ -43,7 +58,7 @@
                 }
 
                 if (!targetTextEl) {
-                    hlToolbar.style.display = 'none';
+                    hideHlToolbar();
                     return;
                 }
 
@@ -58,6 +73,7 @@
                 const rect = range.getBoundingClientRect();
                 hlToolbar.style.display = 'flex';
                 hlToolbar.style.visibility = 'hidden';
+                isHlToolbarVisible = true;
                 
                 const tbWidth = hlToolbar.offsetWidth || 280;
                 const tbHeight = hlToolbar.offsetHeight || 36;
@@ -80,7 +96,7 @@
             
             const selectedStr = activeHlRange.toString();
             if (!selectedStr || !selectedStr.trim()) {
-                hlToolbar.style.display = 'none';
+                hideHlToolbar();
                 return;
             }
 
@@ -103,7 +119,7 @@
                     const fragment = activeHlRange.extractContents();
                     if (!fragment || !fragment.textContent || !fragment.textContent.trim()) {
                         if (fragment) activeHlRange.insertNode(fragment);
-                        hlToolbar.style.display = 'none';
+                        hideHlToolbar();
                         return;
                     }
                     const span = document.createElement('span');
@@ -130,7 +146,7 @@
                 saveProjects();
             }
 
-            hlToolbar.style.display = 'none';
+            hideHlToolbar();
             if (window.getSelection()) window.getSelection().removeAllRanges();
 
             refreshAllViews();
@@ -140,5 +156,5 @@
         document.addEventListener('keyup', handleSelection);
 
         window.addEventListener('mousedown', (e) => {
-            if (!e.target.closest('#highlighter-toolbar')) hlToolbar.style.display = 'none';
+            if (isHlToolbarVisible && !e.target.closest('#highlighter-toolbar')) hideHlToolbar();
         });

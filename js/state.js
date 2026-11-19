@@ -280,10 +280,11 @@ if (typeof window !== "undefined") {
         /* GERİ AL (UNDO) VE YİNELE (REDO) MOTORU */
         let undoStack = [];
         let redoStack = [];
-        const MAX_HISTORY = 50;
+        const MAX_HISTORY = 30;
 
         function recordState(sourceEl = null) {
             try {
+                if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(true);
                 const snapshot = JSON.stringify(projects);
                 if (undoStack.length > 0 && undoStack[undoStack.length - 1] === snapshot) return;
                 undoStack.push(snapshot);
@@ -301,6 +302,7 @@ if (typeof window !== "undefined") {
                 showToast("Geri alınacak önceki işlem yok.", "info");
                 return;
             }
+            if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(true);
             const currentSnapshot = JSON.stringify(projects);
             redoStack.push(currentSnapshot);
 
@@ -317,6 +319,7 @@ if (typeof window !== "undefined") {
                 showToast("Yinelenecek işlem yok.", "info");
                 return;
             }
+            if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(true);
             const currentSnapshot = JSON.stringify(projects);
             undoStack.push(currentSnapshot);
 
@@ -366,8 +369,8 @@ if (typeof window !== "undefined") {
                 }
                 renderTasks();
             }
+            renderProjects({ skipPip: true });
             renderPipContent();
-            renderProjects();
         }
 
         let toastTimeout = null;
@@ -608,8 +611,6 @@ if (typeof window !== "undefined") {
             triggerSparkleBurstOnAction(event.target);
         }
 
-        applyTheme();
-
         function getFormattedDate() {
             return new Date().toLocaleString('tr-TR', {
                 day: '2-digit', month: '2-digit', year: 'numeric',
@@ -617,19 +618,68 @@ if (typeof window !== "undefined") {
             });
         }
 
-function saveProjects() {
+let projectsSaveTimer = null;
+let notesSaveTimer = null;
+
+function saveProjects(skipSync = false) {
+    if (projectsSaveTimer) {
+        clearTimeout(projectsSaveTimer);
+        projectsSaveTimer = null;
+    }
     localStorage.setItem('mimzProjects', JSON.stringify(projects));
-    if (typeof notifyServerStateChange === 'function') notifyServerStateChange();
+    if (!skipSync && typeof notifyServerStateChange === 'function') notifyServerStateChange();
 }
 
-function saveOfficeNotes() {
+function saveProjectsDebounced(delay = 350) {
+    if (projectsSaveTimer) clearTimeout(projectsSaveTimer);
+    projectsSaveTimer = setTimeout(() => {
+        projectsSaveTimer = null;
+        saveProjects(false);
+    }, delay);
+}
+
+function saveOfficeNotes(skipSync = false) {
+    if (notesSaveTimer) {
+        clearTimeout(notesSaveTimer);
+        notesSaveTimer = null;
+    }
     localStorage.setItem('mimzOfficeNotes', JSON.stringify(officeNotes));
-    if (typeof notifyServerStateChange === 'function') notifyServerStateChange();
+    if (!skipSync && typeof notifyServerStateChange === 'function') notifyServerStateChange();
 }
 
-function saveCustomFolders() {
+function saveOfficeNotesDebounced(delay = 350) {
+    if (notesSaveTimer) clearTimeout(notesSaveTimer);
+    notesSaveTimer = setTimeout(() => {
+        notesSaveTimer = null;
+        saveOfficeNotes(false);
+    }, delay);
+}
+
+function saveCustomFolders(skipSync = false) {
     localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
-    if (typeof notifyServerStateChange === 'function') notifyServerStateChange();
+    if (!skipSync && typeof notifyServerStateChange === 'function') notifyServerStateChange();
+}
+
+function flushPendingLocalSaves(skipSync = false) {
+    if (projectsSaveTimer) {
+        saveProjects(skipSync);
+    }
+    if (notesSaveTimer) {
+        saveOfficeNotes(skipSync);
+    }
+}
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushPendingLocalSaves(false);
+        }
+    });
+}
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => {
+        flushPendingLocalSaves(false);
+    });
 }
 
 function escapeHtml(text) {
@@ -643,21 +693,29 @@ function escapeHtml(text) {
 }
 
 function extractAndRegisterKnownFolders(triggerSync = true) {
+    const knownSet = new Set();
+    for (let i = 0; i < customFolders.length; i++) {
+        const tr = (customFolders[i] || '').trim();
+        if (tr) knownSet.add(tr);
+    }
+
     let changed = false;
-    (projects || []).forEach(p => {
-        const f = (p.folder || '').trim();
-        if (f && f !== 'Ana Ekran' && !customFolders.includes(f)) {
+    for (let i = 0; i < (projects || []).length; i++) {
+        const f = (projects[i].folder || '').trim();
+        if (f && f !== 'Ana Ekran' && !knownSet.has(f)) {
+            knownSet.add(f);
             customFolders.push(f);
             changed = true;
         }
-    });
-    (officeNotes || []).forEach(n => {
-        const f = (n.folder || '').trim();
-        if (f && f !== 'Ana Ekran' && !customFolders.includes(f)) {
+    }
+    for (let i = 0; i < (officeNotes || []).length; i++) {
+        const f = (officeNotes[i].folder || '').trim();
+        if (f && f !== 'Ana Ekran' && !knownSet.has(f)) {
+            knownSet.add(f);
             customFolders.push(f);
             changed = true;
         }
-    });
+    }
     if (changed) {
         localStorage.setItem('mimzCustomFolders', JSON.stringify(customFolders));
         if (triggerSync && typeof notifyServerStateChange === 'function') {
@@ -670,18 +728,10 @@ function extractAndRegisterKnownFolders(triggerSync = true) {
 function getAllKnownFolders() {
     extractAndRegisterKnownFolders(false);
     const set = new Set();
-    (customFolders || []).forEach(f => {
-        const tr = (f || '').trim();
+    for (let i = 0; i < (customFolders || []).length; i++) {
+        const tr = (customFolders[i] || '').trim();
         if (tr && tr !== 'Ana Ekran') set.add(tr);
-    });
-    (projects || []).forEach(p => {
-        const f = (p.folder || '').trim();
-        if (f && f !== 'Ana Ekran') set.add(f);
-    });
-    (officeNotes || []).forEach(n => {
-        const f = (n.folder || '').trim();
-        if (f && f !== 'Ana Ekran') set.add(f);
-    });
+    }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
 }
 
@@ -717,7 +767,7 @@ function renameCustomFolder(oldName, newName) {
     } else {
         customFolders.push(newTr);
     }
-    saveCustomFolders();
+    saveCustomFolders(true);
 
     // Projeleri güncelle
     let projChanged = false;
@@ -727,7 +777,7 @@ function renameCustomFolder(oldName, newName) {
             projChanged = true;
         }
     });
-    if (projChanged) saveProjects();
+    if (projChanged) saveProjects(true);
 
     // Notları güncelle
     let noteChanged = false;
@@ -737,7 +787,9 @@ function renameCustomFolder(oldName, newName) {
             noteChanged = true;
         }
     });
-    if (noteChanged) saveOfficeNotes();
+    if (noteChanged) saveOfficeNotes(true);
+
+    if (typeof notifyServerStateChange === 'function') notifyServerStateChange();
 
     if (currentViewFolder === oldTr) {
         currentViewFolder = newTr;
@@ -754,7 +806,7 @@ function deleteCustomFolder(name, moveFilesToHome = true) {
     if (!tr || tr === 'Ana Ekran') return;
 
     customFolders = customFolders.filter(f => f !== tr);
-    saveCustomFolders();
+    saveCustomFolders(true);
 
     if (moveFilesToHome) {
         let projChanged = false;
@@ -764,7 +816,7 @@ function deleteCustomFolder(name, moveFilesToHome = true) {
                 projChanged = true;
             }
         });
-        if (projChanged) saveProjects();
+        if (projChanged) saveProjects(true);
 
         let noteChanged = false;
         officeNotes.forEach(n => {
@@ -773,8 +825,10 @@ function deleteCustomFolder(name, moveFilesToHome = true) {
                 noteChanged = true;
             }
         });
-        if (noteChanged) saveOfficeNotes();
+        if (noteChanged) saveOfficeNotes(true);
     }
+
+    if (typeof notifyServerStateChange === 'function') notifyServerStateChange();
 
     if (currentViewFolder === tr) {
         currentViewFolder = null;

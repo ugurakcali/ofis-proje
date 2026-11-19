@@ -7,6 +7,10 @@ let syncWs = null;
 let syncSaveTimeout = null;
 let isSyncConnected = false;
 let serverInfo = null;
+let hasPendingSyncChange = false;
+let wsReconnectTimeout = null;
+let wsReconnectAttempts = 0;
+let wsListenersAttached = false;
 
 // Cloudflare D1 + KV Senkronizasyon Durumu
 let isCloudActive = false;
@@ -17,7 +21,26 @@ let pendingCloudSave = false;
 let lastLocalSaveAt = 0;
 let cloudListenersAttached = false;
 
+let lastNetBadgeStatus = null;
+let lastNetBadgeText = null;
+let lastUserActivityAt = Date.now();
+let lastActivityStampAt = 0;
+let syncWindowFocused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+let isPollingCloud = false;
+let lastCloudPollAt = 0;
+let cloudConsecutiveErrors = 0;
+
+function recordSyncActivity() {
+    const now = Date.now();
+    if ((now - lastActivityStampAt) < 2000) return;
+    lastActivityStampAt = now;
+    lastUserActivityAt = now;
+}
+
 function updateNetworkBadge(status, text) {
+    if (lastNetBadgeStatus === status && lastNetBadgeText === text) return;
+    lastNetBadgeStatus = status;
+    lastNetBadgeText = text;
     const dot = document.getElementById('net-dot');
     const label = document.getElementById('net-status-text');
     if (dot) dot.className = 'net-dot ' + status;
@@ -109,7 +132,7 @@ function applyRemoteCloudState(data, showNotification = false) {
         extractAndRegisterKnownFolders(false);
     }
     refreshAllViews();
-    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+    if (typeof renderOfficeNotes === 'function') renderOfficeNotes(true);
 
     if (showNotification) {
         showToast('Bulut: Ekip arkadaşınızın değişikliği eşitlendi.', 'info');
@@ -171,22 +194,59 @@ async function initCloudSync() {
     }
 }
 
+function getAdaptiveCloudPollInterval() {
+    if (cloudConsecutiveErrors > 0) {
+        return Math.min(60000, 8000 * Math.pow(2, cloudConsecutiveErrors - 1));
+    }
+    if (!syncWindowFocused) return 45000;
+    const idleMs = Date.now() - lastUserActivityAt;
+    if (idleMs > 300000) return 45000; // >5 dk hareketsiz
+    if (idleMs > 60000) return 20000;  // 1-5 dk hareketsiz
+    return 8000;                        // aktif çalışma
+}
+
 function scheduleNextCloudPoll() {
-    if (cloudPollTimeout) clearTimeout(cloudPollTimeout);
+    if (cloudPollTimeout) {
+        clearTimeout(cloudPollTimeout);
+        cloudPollTimeout = null;
+    }
     if (!isCloudActive) return;
-    const intervalMs = document.visibilityState === 'visible' ? 4000 : 25000;
+    if (document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const intervalMs = getAdaptiveCloudPollInterval();
     cloudPollTimeout = setTimeout(pollCloudChanges, intervalMs);
+}
+
+function requestImmediateCloudPoll() {
+    if (!isCloudActive) return;
+    if (document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isPollingCloud) return;
+    const elapsed = Date.now() - lastCloudPollAt;
+    if (elapsed < 3000) {
+        if (!cloudPollTimeout) scheduleNextCloudPoll();
+        return;
+    }
+    pollCloudChanges();
 }
 
 async function pollCloudChanges() {
     if (!isCloudActive) return;
+    if (document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isPollingCloud) return;
+
     // Aktif yerel kaydetme sürerken uzak veriyi üzerine yazma
     if (isSavingToCloud || pendingCloudSave || (Date.now() - lastLocalSaveAt < 1800)) {
         scheduleNextCloudPoll();
         return;
     }
+
+    isPollingCloud = true;
+    lastCloudPollAt = Date.now();
     try {
         const res = await cloudRequest('/api/state?since=' + encodeURIComponent(cloudServerVersion));
+        cloudConsecutiveErrors = 0;
         if (res.changed && typeof res.version === 'number' && res.version > cloudServerVersion) {
             if (res.updatedBy && res.updatedBy === myClientId) {
                 cloudServerVersion = res.version;
@@ -196,22 +256,51 @@ async function pollCloudChanges() {
         }
         updateNetworkBadge('online', '🟢 Cloudflare Bulut Canlı');
     } catch (err) {
+        cloudConsecutiveErrors++;
         console.warn('Cloudflare senkronizasyon kontrol uyarısı:', err.message);
         updateNetworkBadge('offline', '🟠 Bulut Tekrar Deneniyor...');
+    } finally {
+        isPollingCloud = false;
+        scheduleNextCloudPoll();
     }
-    scheduleNextCloudPoll();
 }
 
 function startCloudPolling() {
     if (!cloudListenersAttached) {
         cloudListenersAttached = true;
+        ['pointerdown', 'keydown', 'mousemove', 'touchstart'].forEach((evt) => {
+            window.addEventListener(evt, recordSyncActivity, { passive: true });
+        });
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible' && isCloudActive) {
-                pollCloudChanges();
+            if (document.visibilityState === 'hidden') {
+                stopCloudPolling();
+                flushPendingSyncChange();
+            } else if (isCloudActive) {
+                recordSyncActivity();
+                requestImmediateCloudPoll();
             }
         });
         window.addEventListener('focus', () => {
-            if (isCloudActive) pollCloudChanges();
+            syncWindowFocused = true;
+            recordSyncActivity();
+            if (isCloudActive) requestImmediateCloudPoll();
+        });
+        window.addEventListener('blur', () => {
+            syncWindowFocused = false;
+        });
+        window.addEventListener('online', () => {
+            cloudConsecutiveErrors = 0;
+            if (isCloudActive) {
+                updateNetworkBadge('online', '🟢 Cloudflare Bulut Canlı');
+                if (hasPendingSyncChange) flushPendingSyncChange();
+                requestImmediateCloudPoll();
+            }
+        });
+        window.addEventListener('offline', () => {
+            stopCloudPolling();
+            if (isCloudActive) {
+                updateNetworkBadge('offline', '🟠 Çevrimdışı (Yerel Kayıt Aktif)');
+            }
         });
     }
     scheduleNextCloudPoll();
@@ -340,36 +429,56 @@ function disconnectCloud() {
 }
 
 /* ===== BİRLEŞİK DEĞİŞİKLİK BİLDİRİMİ ===== */
+function executeServerSync() {
+    hasPendingSyncChange = false;
+    if (syncSaveTimeout) {
+        clearTimeout(syncSaveTimeout);
+        syncSaveTimeout = null;
+    }
+    if (isCloudActive) {
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            flushCloudSave(true);
+        } else {
+            hasPendingSyncChange = true;
+        }
+    }
+
+    if (isServerHosted) {
+        const payload = { projects, officeNotes, customFolders };
+        if (syncWs && syncWs.readyState === WebSocket.OPEN) {
+            syncWs.send(JSON.stringify({
+                type: 'SAVE_STATE',
+                clientId: myClientId,
+                data: payload
+            }));
+        } else if (serverInfo) {
+            fetch('/api/save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    projects: projects,
+                    officeNotes: officeNotes,
+                    customFolders: customFolders,
+                    senderId: myClientId
+                })
+            }).catch(() => {});
+        }
+    }
+}
+
+function flushPendingSyncChange() {
+    if (!hasPendingSyncChange && !syncSaveTimeout) return;
+    executeServerSync();
+}
+
 function notifyServerStateChange() {
     lastLocalSaveAt = Date.now();
+    hasPendingSyncChange = true;
     if (syncSaveTimeout) clearTimeout(syncSaveTimeout);
     syncSaveTimeout = setTimeout(() => {
-        if (isCloudActive) {
-            flushCloudSave(true);
-        }
-
-        if (isServerHosted) {
-            const payload = { projects, officeNotes, customFolders };
-            if (syncWs && syncWs.readyState === WebSocket.OPEN) {
-                syncWs.send(JSON.stringify({
-                    type: 'SAVE_STATE',
-                    clientId: myClientId,
-                    data: payload
-                }));
-            } else if (serverInfo) {
-                fetch('/api/save', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        projects: projects,
-                        officeNotes: officeNotes,
-                        customFolders: customFolders,
-                        senderId: myClientId
-                    })
-                }).catch(() => {});
-            }
-        }
-    }, 250);
+        syncSaveTimeout = null;
+        executeServerSync();
+    }, 700);
 }
 
 /* ===== SENKRONİZASYON MOTORU BAŞLATICI ===== */
@@ -380,11 +489,51 @@ async function initSyncEngine() {
     if (isServerHosted) {
         const hasNodeServer = await fetchServerInfo();
         if (hasNodeServer) {
+            attachWsLifecycleListeners();
             connectWebSocket();
         }
     } else if (!isCloudActive) {
         updateNetworkBadge('local', 'Bulut / Ağ Ayarları (Tıklayın)');
     }
+}
+
+function attachWsLifecycleListeners() {
+    if (wsListenersAttached) return;
+    wsListenersAttached = true;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushPendingSyncChange();
+            if (wsReconnectTimeout) {
+                clearTimeout(wsReconnectTimeout);
+                wsReconnectTimeout = null;
+            }
+        } else if (!isCloudActive && isServerHosted && serverInfo) {
+            if (!syncWs || (syncWs.readyState !== WebSocket.OPEN && syncWs.readyState !== WebSocket.CONNECTING)) {
+                wsReconnectAttempts = 0;
+                connectWebSocket();
+            }
+        }
+    });
+    window.addEventListener('online', () => {
+        if (!isCloudActive && isServerHosted && serverInfo) {
+            if (!syncWs || (syncWs.readyState !== WebSocket.OPEN && syncWs.readyState !== WebSocket.CONNECTING)) {
+                wsReconnectAttempts = 0;
+                connectWebSocket();
+            }
+        }
+    });
+}
+
+function scheduleWsReconnect() {
+    if (wsReconnectTimeout) return;
+    if (document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const delay = Math.min(30000, 3000 * Math.pow(2, wsReconnectAttempts));
+    wsReconnectAttempts = Math.min(wsReconnectAttempts + 1, 5);
+    wsReconnectTimeout = setTimeout(() => {
+        wsReconnectTimeout = null;
+        connectWebSocket();
+    }, delay);
 }
 
 async function fetchServerInfo() {
@@ -401,6 +550,12 @@ async function fetchServerInfo() {
 }
 
 function connectWebSocket() {
+    if (syncWs && (syncWs.readyState === WebSocket.OPEN || syncWs.readyState === WebSocket.CONNECTING)) {
+        return;
+    }
+    if (document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
     const wsProto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
     const wsUrl = wsProto + window.location.host;
 
@@ -410,12 +565,17 @@ function connectWebSocket() {
         syncWs = new WebSocket(wsUrl);
     } catch (e) {
         updateNetworkBadge('offline', 'Bağlantı Hatası');
-        setTimeout(connectWebSocket, 3000);
+        scheduleWsReconnect();
         return;
     }
 
     syncWs.onopen = () => {
         isSyncConnected = true;
+        wsReconnectAttempts = 0;
+        if (wsReconnectTimeout) {
+            clearTimeout(wsReconnectTimeout);
+            wsReconnectTimeout = null;
+        }
         syncWs.send(JSON.stringify({ type: 'IDENTIFY', clientId: myClientId }));
         updateNetworkBadge('online', 'Ağda Canlı');
     };
@@ -438,7 +598,7 @@ function connectWebSocket() {
                         extractAndRegisterKnownFolders(false);
                     }
                     refreshAllViews();
-                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes(true);
                 }
             } else if (msg.type === 'REMOTE_UPDATE') {
                 if (msg.senderId === myClientId) return;
@@ -455,7 +615,7 @@ function connectWebSocket() {
                         extractAndRegisterKnownFolders(false);
                     }
                     refreshAllViews();
-                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes();
+                    if (typeof renderOfficeNotes === 'function') renderOfficeNotes(true);
                     showToast('Ortak Çalışma: Ekip arkadaşınız değişiklik yaptı.', 'info');
                 }
             } else if (msg.type === 'CLIENT_COUNT') {
@@ -473,11 +633,11 @@ function connectWebSocket() {
     syncWs.onclose = () => {
         isSyncConnected = false;
         updateNetworkBadge('offline', 'Bağlantı Kesildi (Yeniden deneniyor...)');
-        setTimeout(connectWebSocket, 3000);
+        scheduleWsReconnect();
     };
 
     syncWs.onerror = () => {
-        syncWs.close();
+        try { syncWs.close(); } catch (e) {}
     };
 }
 
@@ -578,6 +738,7 @@ function openNetworkModal() {
     if (urlInput) urlInput.value = url;
     if (keyInput) keyInput.value = key;
     document.getElementById('network-modal-overlay').style.display = 'flex';
+    if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
     if (!isCloudActive) {
         initCloudSync();
     }
@@ -586,6 +747,7 @@ function openNetworkModal() {
 function closeNetworkModal(e) {
     if (!e || e.target === document.getElementById('network-modal-overlay') || e.type === 'click') {
         document.getElementById('network-modal-overlay').style.display = 'none';
+        if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
     }
 }
 

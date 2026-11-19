@@ -29,11 +29,30 @@ function isAuthorized(request, url, env) {
     return headerKey === expected || queryKey === expected;
 }
 
+let lastDailyBackupDate = '';
+
 async function assembleStateFromD1(env, metaRow = null) {
-    const meta = metaRow || await env.MIMZ_DB
-        .prepare('SELECT custom_folders, version, updated_by, updated_at FROM ofis_meta WHERE id = ?')
-        .bind('main')
-        .first();
+    let meta = metaRow;
+    let projRows;
+    let noteRows;
+
+    if (meta && meta.custom_folders !== undefined) {
+        const [projRes, noteRes] = await env.MIMZ_DB.batch([
+            env.MIMZ_DB.prepare('SELECT data FROM ofis_projects ORDER BY sort_order ASC'),
+            env.MIMZ_DB.prepare('SELECT data FROM ofis_notes ORDER BY sort_order ASC'),
+        ]);
+        projRows = projRes;
+        noteRows = noteRes;
+    } else {
+        const [metaRes, projRes, noteRes] = await env.MIMZ_DB.batch([
+            env.MIMZ_DB.prepare('SELECT custom_folders, version, updated_by, updated_at FROM ofis_meta WHERE id = ?').bind('main'),
+            env.MIMZ_DB.prepare('SELECT data FROM ofis_projects ORDER BY sort_order ASC'),
+            env.MIMZ_DB.prepare('SELECT data FROM ofis_notes ORDER BY sort_order ASC'),
+        ]);
+        meta = (metaRes.results && metaRes.results[0]) || null;
+        projRows = projRes;
+        noteRows = noteRes;
+    }
 
     if (!meta) {
         return {
@@ -45,13 +64,6 @@ async function assembleStateFromD1(env, metaRow = null) {
             updatedAt: null,
         };
     }
-
-    const projRows = await env.MIMZ_DB
-        .prepare('SELECT data FROM ofis_projects ORDER BY sort_order ASC')
-        .all();
-    const noteRows = await env.MIMZ_DB
-        .prepare('SELECT data FROM ofis_notes ORDER BY sort_order ASC')
-        .all();
 
     const projects = (projRows.results || []).map(r => JSON.parse(r.data));
     const officeNotes = (noteRows.results || []).map(r => JSON.parse(r.data));
@@ -70,14 +82,18 @@ async function assembleStateFromD1(env, metaRow = null) {
 async function updateKvSnapshots(env, stateObj) {
     if (!env.MIMZ_KV) return;
     try {
-        await env.MIMZ_KV.put('state:latest', JSON.stringify(stateObj));
+        const serialized = JSON.stringify(stateObj);
+        await env.MIMZ_KV.put('state:latest', serialized);
         const today = new Date().toISOString().slice(0, 10);
-        const backupKey = `backup:${today}`;
-        const existingBackup = await env.MIMZ_KV.get(backupKey);
-        if (!existingBackup) {
-            await env.MIMZ_KV.put(backupKey, JSON.stringify(stateObj), {
-                expirationTtl: 60 * 60 * 24 * 60, // 60 gün günlük yedek sakla
-            });
+        if (lastDailyBackupDate !== today) {
+            const backupKey = `backup:${today}`;
+            const existingBackup = await env.MIMZ_KV.get(backupKey);
+            if (!existingBackup) {
+                await env.MIMZ_KV.put(backupKey, serialized, {
+                    expirationTtl: 60 * 60 * 24 * 60, // 60 gün günlük yedek sakla
+                });
+            }
+            lastDailyBackupDate = today;
         }
     } catch (e) {
         console.warn('KV snapshot uyarısı (D1 sağlam):', e.message);
@@ -96,16 +112,14 @@ export default {
         try {
             // 1. Genel Sağlık Kontrolü (Public - hassas içerik döndürmez)
             if (request.method === 'GET' && (path === '/' || path === '/api/health')) {
-                const meta = await env.MIMZ_DB
-                    .prepare('SELECT version, updated_at, custom_folders FROM ofis_meta WHERE id = ?')
-                    .bind('main')
-                    .first();
-                const projCountRow = await env.MIMZ_DB
-                    .prepare('SELECT COUNT(*) AS cnt FROM ofis_projects')
-                    .first();
-                const noteCountRow = await env.MIMZ_DB
-                    .prepare('SELECT COUNT(*) AS cnt FROM ofis_notes')
-                    .first();
+                const [metaRes, projCountRes, noteCountRes] = await env.MIMZ_DB.batch([
+                    env.MIMZ_DB.prepare('SELECT version, updated_at, custom_folders FROM ofis_meta WHERE id = ?').bind('main'),
+                    env.MIMZ_DB.prepare('SELECT COUNT(*) AS cnt FROM ofis_projects'),
+                    env.MIMZ_DB.prepare('SELECT COUNT(*) AS cnt FROM ofis_notes'),
+                ]);
+                const meta = (metaRes.results && metaRes.results[0]) || null;
+                const projCountRow = (projCountRes.results && projCountRes.results[0]) || null;
+                const noteCountRow = (noteCountRes.results && noteCountRes.results[0]) || null;
                 const customFolders = meta ? JSON.parse(meta.custom_folders || '[]') : [];
 
                 return jsonResponse({
@@ -129,7 +143,7 @@ export default {
             if (request.method === 'GET' && path === '/api/state') {
                 const sinceParam = url.searchParams.get('since');
                 const meta = await env.MIMZ_DB
-                    .prepare('SELECT custom_folders, version, updated_by, updated_at FROM ofis_meta WHERE id = ?')
+                    .prepare('SELECT version, updated_by, updated_at FROM ofis_meta WHERE id = ?')
                     .bind('main')
                     .first();
 
@@ -172,8 +186,8 @@ export default {
                     } catch (e) {}
                 }
 
-                // KV boşsa veya sürüm gerideyse D1'den oku ve KV'yi tazele
-                const assembled = await assembleStateFromD1(env, meta);
+                // KV boşsa veya sürüm gerideyse D1'den tek batch'te oku ve KV'yi tazele
+                const assembled = await assembleStateFromD1(env);
                 ctx.waitUntil(updateKvSnapshots(env, assembled));
 
                 return jsonResponse({
@@ -197,16 +211,12 @@ export default {
                     return jsonResponse({ ok: false, error: 'Geçersiz veri formatı.' }, 400);
                 }
 
-                const existingProjRes = await env.MIMZ_DB
-                    .prepare('SELECT id, sort_order, data FROM ofis_projects')
-                    .all();
-                const existingNoteRes = await env.MIMZ_DB
-                    .prepare('SELECT id, sort_order, data FROM ofis_notes')
-                    .all();
-                const meta = await env.MIMZ_DB
-                    .prepare('SELECT version FROM ofis_meta WHERE id = ?')
-                    .bind('main')
-                    .first();
+                const [existingProjRes, existingNoteRes, metaRes] = await env.MIMZ_DB.batch([
+                    env.MIMZ_DB.prepare('SELECT id, sort_order, data FROM ofis_projects'),
+                    env.MIMZ_DB.prepare('SELECT id, sort_order, data FROM ofis_notes'),
+                    env.MIMZ_DB.prepare('SELECT version FROM ofis_meta WHERE id = ?').bind('main'),
+                ]);
+                const meta = (metaRes.results && metaRes.results[0]) || null;
 
                 const existingProjs = existingProjRes.results || [];
                 const existingNotes = existingNoteRes.results || [];

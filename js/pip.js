@@ -150,6 +150,7 @@
                     nativePipWindow.document.head.appendChild(styleEl);
 
                     nativePipWindow.addEventListener('pagehide', () => {
+                        if (typeof flushPipNoteEdits === 'function') flushPipNoteEdits();
                         nativePipWindow = null;
                         currentPipProjectId = null;
                         currentPipTarget = { type: 'project', id: null };
@@ -160,6 +161,7 @@
                     document.getElementById('note-modal-overlay').style.display = 'none';
                     currentEditingProjectId = null;
                     currentEditingNoteId = null;
+                    if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
                     renderPipContent();
                     showToast(type === 'note' ? "📝 Not masaüstünde sabitlendi!" : "📌 Panel masaüstünde sabitlendi!");
                     return;
@@ -175,6 +177,7 @@
             document.getElementById('note-modal-overlay').style.display = 'none';
             currentEditingProjectId = null;
             currentEditingNoteId = null;
+            if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
             renderPipContent();
         }
 
@@ -216,7 +219,27 @@
             }
         }
 
+        let pipNoteRenderTimer = null;
+
+        function schedulePipNoteListRender() {
+            if (pipNoteRenderTimer) clearTimeout(pipNoteRenderTimer);
+            pipNoteRenderTimer = setTimeout(() => {
+                pipNoteRenderTimer = null;
+                if (typeof renderOfficeNotes === 'function') renderOfficeNotes(true);
+            }, 350);
+        }
+
+        function flushPipNoteEdits() {
+            if (pipNoteRenderTimer) {
+                clearTimeout(pipNoteRenderTimer);
+                pipNoteRenderTimer = null;
+                if (typeof renderOfficeNotes === 'function') renderOfficeNotes(true);
+            }
+            if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(false);
+        }
+
         function closePipWidget() {
+            flushPipNoteEdits();
             if (nativePipWindow && !nativePipWindow.closed) {
                 nativePipWindow.close();
                 nativePipWindow = null;
@@ -264,6 +287,11 @@
         }
 
         function renderPipContent() {
+            const hasNativePip = Boolean(nativePipWindow && !nativePipWindow.closed);
+            const fallbackWidget = document.getElementById('floating-pip-widget');
+            const hasFallbackPip = Boolean(fallbackWidget && fallbackWidget.style.display === 'flex');
+            if (!hasNativePip && !hasFallbackPip) return;
+
             const isNote = currentPipTarget && currentPipTarget.type === 'note';
             const isProject = (!isNote && currentPipProjectId) || (currentPipTarget && currentPipTarget.type === 'project');
 
@@ -410,10 +438,17 @@
                     ta.oninput = () => {
                         note.content = ta.value;
                         note.updatedAt = getFormattedDate();
-                        saveOfficeNotes();
+                        if (typeof saveOfficeNotesDebounced === 'function') {
+                            saveOfficeNotesDebounced(350);
+                        } else {
+                            saveOfficeNotes();
+                        }
                         const mainTa = document.getElementById('note-textarea');
                         if (mainTa && currentEditingNoteId === note.id) mainTa.value = ta.value;
-                        renderOfficeNotes();
+                        schedulePipNoteListRender();
+                    };
+                    ta.onblur = () => {
+                        flushPipNoteEdits();
                     };
                 }
 
@@ -421,6 +456,7 @@
                 if (subItemsList) {
                     subItemsList.innerHTML = '';
                     if (note.subNotes && note.subNotes.length > 0) {
+                        const subFrag = targetDoc.createDocumentFragment();
                         note.subNotes.forEach(sn => {
                             const row = targetDoc.createElement('div');
                             row.className = 'pip-subnote-row';
@@ -440,7 +476,7 @@
                                     note.updatedAt = getFormattedDate();
                                     saveOfficeNotes();
                                     renderPipContent();
-                                    renderOfficeNotes();
+                                    renderOfficeNotes(true);
                                 }
                             };
 
@@ -454,14 +490,15 @@
                                 note.updatedAt = getFormattedDate();
                                 saveOfficeNotes();
                                 renderPipContent();
-                                renderOfficeNotes();
+                                renderOfficeNotes(true);
                             };
 
                             row.appendChild(bullet);
                             row.appendChild(textSpan);
                             row.appendChild(delBtn);
-                            subItemsList.appendChild(row);
+                            subFrag.appendChild(row);
                         });
+                        subItemsList.appendChild(subFrag);
                     } else {
                         subItemsList.innerHTML = `<div style="opacity:0.5; font-size:0.75rem; padding: 2px 0;">Henüz ek not yok.</div>`;
                     }
@@ -556,6 +593,7 @@
             }
 
             const totalPipTasks = project.tasks.length;
+            const listFrag = targetDoc.createDocumentFragment();
 
             project.tasks.forEach((task, index) => {
                 const card = targetDoc.createElement('div');
@@ -749,8 +787,9 @@
                     };
                 }
 
-                listEl.appendChild(card);
+                listFrag.appendChild(card);
             });
+            listEl.appendChild(listFrag);
         }
 
         function addPipTaskFromVal(val) {
@@ -795,13 +834,29 @@
                 widget.style.left = pipStartLeft + 'px';
                 widget.style.top = pipStartTop + 'px';
 
+                let dragRafPending = false;
+                let latestClientX = pipStartX;
+                let latestClientY = pipStartY;
+
+                function applyDragPos() {
+                    dragRafPending = false;
+                    if (!isPipDragging) return;
+                    widget.style.left = (pipStartLeft + latestClientX - pipStartX) + 'px';
+                    widget.style.top = (pipStartTop + latestClientY - pipStartY) + 'px';
+                }
+
                 function onMove(ev) {
                     if (!isPipDragging) return;
-                    widget.style.left = (pipStartLeft + ev.clientX - pipStartX) + 'px';
-                    widget.style.top = (pipStartTop + ev.clientY - pipStartY) + 'px';
+                    latestClientX = ev.clientX;
+                    latestClientY = ev.clientY;
+                    if (!dragRafPending) {
+                        dragRafPending = true;
+                        requestAnimationFrame(applyDragPos);
+                    }
                 }
                 function onUp() {
                     isPipDragging = false;
+                    dragRafPending = false;
                     widget.classList.remove('pip-dragging');
                     document.removeEventListener('mousemove', onMove);
                     document.removeEventListener('mouseup', onUp);

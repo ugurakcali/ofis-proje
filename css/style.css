@@ -14,7 +14,7 @@
             --btn-hover-bg: #e6c8ef;
 
             --header-border: #44474f;
-            --modal-overlay: rgba(0, 0, 0, 0.75);
+            --modal-overlay: rgba(0, 0, 0, 0.78);
             --task-bg: rgba(255, 255, 255, 0.45);
             --task-bg-hover: rgba(255, 255, 255, 0.65);
             --input-bg: rgba(255, 255, 255, 0.15);
@@ -41,7 +41,7 @@
             --btn-hover-bg: #633a69;
 
             --header-border: #dadce0;
-            --modal-overlay: rgba(255, 255, 255, 0.65);
+            --modal-overlay: rgba(15, 23, 42, 0.55);
             --card-glow: rgba(0, 0, 0, 0.15);
             --card-shadow-hover: rgba(0, 0, 0, 0.12);
             --card-default-bg: #ffffff;
@@ -115,7 +115,7 @@
             font-weight: 600;
             font-size: 0.9rem;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
             opacity: 0.6;
         }
 
@@ -137,7 +137,7 @@
             font-weight: 700;
             font-size: 0.95rem;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: opacity 0.2s ease, transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
             opacity: 0.6;
             display: inline-flex;
             align-items: center;
@@ -180,7 +180,8 @@
             position: relative;
             box-shadow: 0 4px 10px rgba(0,0,0,0.1);
             border: 1px solid rgba(0,0,0,0.08);
-            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            transition: transform 0.25s ease, box-shadow 0.25s ease;
+            contain: layout style;
         }
         .note-card:hover { transform: translateY(-5px); box-shadow: 0 12px 24px rgba(0,0,0,0.2); }
         .note-card-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 6px; padding-right: 98px; word-break: break-word; }
@@ -215,21 +216,21 @@
             position: absolute; top: 10px; right: 10px;
             background: rgba(0,0,0,0.1); border: none; border-radius: 50%;
             width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
-            cursor: pointer; opacity: 0.55; transition: all 0.2s; color: inherit;
+            cursor: pointer; opacity: 0.55; transition: opacity 0.2s, background-color 0.2s, color 0.2s; color: inherit;
         }
         .note-card-del:hover { opacity: 1; background: rgba(220, 60, 60, 0.25); color: #c0392b; }
         .note-card-menu-btn {
             position: absolute; top: 10px; right: 40px;
             background: rgba(0,0,0,0.1); border: none; border-radius: 50%;
             width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
-            cursor: pointer; opacity: 0.55; transition: all 0.2s; color: inherit;
+            cursor: pointer; opacity: 0.55; transition: opacity 0.2s, background-color 0.2s; color: inherit;
         }
         .note-card-menu-btn:hover { opacity: 1; background: rgba(0,0,0,0.2); }
         .note-card-pip-btn {
             position: absolute; top: 10px; right: 70px;
             background: rgba(0,0,0,0.1); border: none; border-radius: 50%;
             width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
-            cursor: pointer; opacity: 0.55; transition: all 0.2s; color: inherit;
+            cursor: pointer; opacity: 0.55; transition: opacity 0.2s, transform 0.2s, background-color 0.2s; color: inherit;
         }
         .note-card-pip-btn:hover { opacity: 1; transform: scale(1.15); background: rgba(0,0,0,0.25); }
 
@@ -238,7 +239,6 @@
             position: fixed;
             top: 0; left: 0; width: 100%; height: 100%;
             background: var(--modal-overlay);
-            backdrop-filter: blur(8px);
             z-index: 2050;
             justify-content: center;
             align-items: center;
@@ -340,7 +340,7 @@
             display: flex;
             align-items: center;
             gap: 6px;
-            transition: all 0.2s;
+            transition: background-color 0.2s, transform 0.2s;
         }
         
         .btn-back:hover {
@@ -373,7 +373,7 @@
             justify-content: center;
             align-items: center;
             cursor: pointer;
-            transition: all 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+            transition: transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), background-color 0.2s ease, opacity 0.2s ease;
             box-shadow: 0 2px 8px rgba(0,0,0,0.05);
             position: relative;
             overflow: hidden;
@@ -382,6 +382,20 @@
         .btn-theme:hover {
             transform: scale(1.08);
             background-color: var(--border-light);
+        }
+
+        .btn-theme.effects-off {
+            opacity: 0.45;
+        }
+        .btn-theme.effects-off::after {
+            content: "";
+            position: absolute;
+            width: 22px;
+            height: 2px;
+            background: currentColor;
+            transform: rotate(-45deg);
+            border-radius: 2px;
+            pointer-events: none;
         }
 
         .color-input-hidden {
@@ -405,7 +419,7 @@
             font-weight: 700;
             font-size: 0.95rem;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
             box-shadow: 0 2px 6px rgba(0,0,0,0.1);
         }
 
@@ -440,13 +454,14 @@
             border-radius: 16px;
             padding: 22px;
             cursor: pointer;
-            transition: transform 0.4s cubic-bezier(0.165, 0.84, 0.44, 1), box-shadow 0.4s cubic-bezier(0.165, 0.84, 0.44, 1), background-color 0.3s;
+            transition: transform 0.3s cubic-bezier(0.165, 0.84, 0.44, 1), box-shadow 0.3s cubic-bezier(0.165, 0.84, 0.44, 1), background-color 0.25s;
             position: relative;
             min-height: 240px;
             display: flex;
             flex-direction: column;
             border: 1px solid var(--border-light);
             box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+            contain: layout style;
         }
 
         .project-card:hover {
@@ -508,7 +523,7 @@
             align-items: center;
             justify-content: center;
             opacity: 0.75;
-            transition: all 0.2s;
+            transition: opacity 0.2s, background-color 0.2s;
         }
         .card-menu-btn:hover { opacity: 1; background: rgba(0, 0, 0, 0.2); }
 
@@ -564,7 +579,7 @@
             cursor: pointer;
             padding: 6px;
             border-radius: 50%;
-            transition: all 0.2s ease;
+            transition: transform 0.2s ease, background-color 0.2s ease;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -581,7 +596,6 @@
             position: fixed;
             top: 0; left: 0; width: 100%; height: 100%;
             background: var(--modal-overlay);
-            backdrop-filter: blur(8px);
             z-index: 2000;
             justify-content: center;
             align-items: center;
@@ -668,7 +682,7 @@
             font-size: 0.78rem;
             font-weight: 600;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: background-color 0.2s, transform 0.2s;
             display: inline-flex;
             align-items: center;
             gap: 6px;
@@ -690,6 +704,7 @@
             border: 1px solid rgba(128,128,128,0.15);
             transition: border-color 0.2s, background-color 0.2s;
             user-select: text;
+            contain: layout style;
         }
         .task-item.dragging { opacity: 0.4; border: 2px dashed var(--primary-accent); }
         .task-item.drag-over { border-top: 3px solid var(--primary-accent) !important; background: rgba(255,255,255,0.06); }
@@ -723,7 +738,7 @@
             align-items: center;
             justify-content: center;
             opacity: 0.6;
-            transition: all 0.15s;
+            transition: opacity 0.15s, background-color 0.15s;
         }
         .btn-move:hover:not(:disabled) { opacity: 1; background: rgba(0, 0, 0, 0.28); }
         .btn-move:disabled { opacity: 0.15; cursor: not-allowed; }
@@ -763,7 +778,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: all 0.2s;
+            transition: opacity 0.2s, background-color 0.2s, color 0.2s;
         }
         .btn-task-action:hover { opacity: 1; background: rgba(128, 128, 128, 0.2); }
         .btn-task-action.del:hover { color: #ff4757; background: rgba(255, 71, 87, 0.15); }
@@ -789,7 +804,7 @@
             position: fixed;
             display: none;
             flex-direction: column;
-            background: rgba(26, 28, 32, 0.88);
+            background: rgba(26, 28, 32, 0.96);
             color: #ffffff;
             border: 1px solid rgba(255, 255, 255, 0.16);
             border-radius: 16px;
@@ -798,13 +813,11 @@
             box-sizing: border-box;
             z-index: 1000000;
             box-shadow: 0 16px 40px rgba(0,0,0,0.5);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
             user-select: none;
         }
         .emoji-picker-popover.show { display: flex; }
         body.light-mode .emoji-picker-popover {
-            background: rgba(255, 255, 255, 0.92);
+            background: rgba(255, 255, 255, 0.97);
             color: #1e293b;
             border-color: rgba(0, 0, 0, 0.12);
             box-shadow: 0 16px 40px rgba(0,0,0,0.18);
@@ -844,7 +857,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: all 0.15s ease;
+            transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
             color: inherit;
         }
         .emoji-pick-btn:hover {
@@ -1289,7 +1302,7 @@
             font-weight: 600;
             z-index: 10000000;
             opacity: 0;
-            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.25s ease;
             pointer-events: none;
             display: flex;
             align-items: center;
@@ -1335,7 +1348,6 @@
             position: fixed;
             inset: 0;
             background: var(--modal-overlay);
-            backdrop-filter: blur(6px);
             z-index: 3000;
             justify-content: center;
             align-items: center;
@@ -1416,60 +1428,18 @@
             z-index: 20;
         }
 
-        /* ===== ÇERÇEVE / KENAR IŞILTISI (SPARKLE FRAME) =====
-           Kartların ve PiP penceresinin kenarlarında sürekli
-           yanıp sönen ince bir simli ışıltı çerçevesi oluşturur. */
+        /* ===== ÇERÇEVE KENARI VURGUSU (STATİK, YÜKSEK PERFORMANSLI) ===== */
         .glitter-frame,
         #floating-pip-widget {
             position: relative;
         }
 
-        .glitter-frame::before,
-        #floating-pip-widget::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            border-radius: inherit;
-            pointer-events: none;
-            z-index: 1;
-            box-shadow: 0 0 0 1px rgba(255,255,255,0.15), 0 0 8px 1px rgba(255,255,255,0.1);
-            animation: frameEdgeGlow 3.2s ease-in-out infinite;
+        .glitter-frame {
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
         }
 
-        .glitter-frame::after,
-        #floating-pip-widget::after {
-            content: "";
-            position: absolute;
-            inset: 0;
-            border-radius: inherit;
-            pointer-events: none;
-            z-index: 1;
-            background:
-                radial-gradient(circle 1.3px at 1.5% 6%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.1px at 98.5% 10%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.6px at 97% 94%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.2px at 2% 92%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.3px at 50% 1.5%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.1px at 1% 50%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.3px at 99% 55%, #fff 0 55%, transparent 60%),
-                radial-gradient(circle 1.5px at 55% 98.5%, #fff 0 55%, transparent 60%);
-            mix-blend-mode: screen;
-            animation: frameCornerTwinkle 2.4s ease-in-out infinite;
-        }
-
-        .glitter-frame::after { animation-delay: 0.35s; }
-        #floating-pip-widget::after { animation-delay: 0.7s; }
-
-        @keyframes frameEdgeGlow {
-            0%, 100% { box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 0 8px 1px rgba(255,255,255,0.1); }
-            50% { box-shadow: 0 0 0 1px rgba(255,255,255,0.4), 0 0 16px 3px rgba(255,255,255,0.3); }
-        }
-
-        @keyframes frameCornerTwinkle {
-            0%, 100% { opacity: 0.3; }
-            30% { opacity: 0.95; }
-            60% { opacity: 0.45; }
-            80% { opacity: 1; }
+        body.light-mode .glitter-frame {
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
         }
 
         /* ===== AĞ DURUMU ROZETİ & PAYLAŞIM MODALI ===== */
@@ -1484,9 +1454,8 @@
             font-size: 0.82rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
             user-select: none;
-            backdrop-filter: blur(4px);
         }
         .network-badge:hover {
             background: var(--border-light);
@@ -1511,7 +1480,6 @@
             position: fixed;
             top: 0; left: 0; width: 100%; height: 100%;
             background: var(--modal-overlay);
-            backdrop-filter: blur(8px);
             z-index: 2100;
             justify-content: center;
             align-items: center;
@@ -2542,7 +2510,7 @@
     font-size: 0.78rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s;
 }
 
 [data-theme="dark"] .btn-ruhsat-filter {
@@ -2575,6 +2543,13 @@
     margin-bottom: 16px;
     overflow: hidden;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
+    contain: layout style;
+}
+
+.ruhsat-section-card.collapsed {
+    contain-intrinsic-size: auto 48px;
 }
 
 .ruhsat-section-header {
@@ -2728,7 +2703,7 @@
     border-radius: 6px;
     color: inherit;
     font-size: 0.84rem;
-    transition: all 0.2s;
+    transition: border-color 0.2s, background-color 0.2s;
     outline: none;
 }
 
@@ -2755,7 +2730,7 @@
     font-size: 0.82rem;
     border-radius: 4px;
     opacity: 0.5;
-    transition: all 0.2s;
+    transition: opacity 0.2s, background-color 0.2s;
 }
 
 .delete-ruhsat-row-btn:hover {
@@ -2982,7 +2957,7 @@ body.light-mode .desktop-folders-container {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .btn-create-folder-inline:hover {
@@ -3032,6 +3007,7 @@ body.light-mode .desktop-folders-container {
     flex-direction: column;
     gap: 4px;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+    contain: layout style;
 }
 
 .desktop-folder-card:hover {
@@ -3194,6 +3170,19 @@ body.light-mode .desktop-folders-container {
         width: 100%;
     }
 }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+body.eco-mode #sparkle-canvas {
+    display: none !important;
+}
+
 
 
 

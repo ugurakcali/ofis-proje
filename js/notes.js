@@ -11,7 +11,7 @@
         }
 
 
-        function renderOfficeNotes() {
+        function renderOfficeNotes(skipPip = false) {
             const container = document.getElementById('office-notes-container');
             if (!container) return;
             container.innerHTML = '';
@@ -26,9 +26,11 @@
 
             if (visibleNotes.length === 0) {
                 container.innerHTML = `<div style="opacity:0.6; font-size:0.9rem; padding: 4px 2px; grid-column: 1 / -1;">${currentTab === 'archived' ? 'Bu görünümde arşivlenmiş not yok.' : 'Henüz not eklenmedi. "+ Yeni Not Ekle" ile başlayabilirsiniz.'}</div>`;
+                if (!skipPip && currentPipTarget && currentPipTarget.type === 'note') renderPipContent();
                 return;
             }
 
+            const frag = document.createDocumentFragment();
             visibleNotes.forEach(note => {
                 const card = document.createElement('div');
                 card.className = 'note-card glitter-frame';
@@ -39,7 +41,7 @@
 
                 card.onclick = (e) => {
                     if (!e.target.closest('.note-card-del') && !e.target.closest('.note-card-menu-btn') && !e.target.closest('.note-card-pip-btn')) {
-                        triggerSparkleBurst(e.clientX, e.clientY, 26, { burstSpeed: 4.2 });
+                        triggerSparkleBurst(e.clientX, e.clientY, 16, { burstSpeed: 4.2 });
                         openNoteEditor(note.id);
                     }
                 };
@@ -65,10 +67,11 @@
                     <div class="note-card-preview">${escapedPreview ? escapedPreview : '<span style="opacity:0.5;">(Boş not)</span>'}</div>
                     <div class="note-card-date">${note.createdAt ? ('Oluşturma: ' + note.createdAt) : ''}${note.updatedAt ? (note.createdAt ? ' · Güncelleme: ' : 'Güncelleme: ') + note.updatedAt : ''}</div>
                 `;
-                container.appendChild(card);
+                frag.appendChild(card);
             });
+            container.appendChild(frag);
 
-            if (currentPipTarget && currentPipTarget.type === 'note') renderPipContent();
+            if (!skipPip && currentPipTarget && currentPipTarget.type === 'note') renderPipContent();
         }
 
         function createOfficeNote() {
@@ -109,6 +112,7 @@
             document.getElementById('note-color-picker-wrapper').classList.remove('active');
             renderNoteSubNotes();
             document.getElementById('note-modal-overlay').style.display = 'flex';
+            if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
             setTimeout(() => {
                 const titleInp = document.getElementById('note-title-input');
                 if (titleInp) titleInp.focus();
@@ -121,31 +125,37 @@
             document.getElementById('note-color-picker-wrapper').classList.toggle('active');
         }
 
+        let activeNoteColorDot = null;
         function buildNoteColorPicker() {
             const picker = document.getElementById('note-color-picker');
             if (!picker || picker.childElementCount > 0) return;
             const hues = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240, 255, 270, 285, 300, 315, 330, 345];
             const saturations = [45, 65];
             const lightneses = [25, 40, 60, 75, 88];
-            const colors = [];
+            const frag = document.createDocumentFragment();
 
             hues.forEach(h => {
                 saturations.forEach(s => {
-                    lightneses.forEach(l => { colors.push(`hsl(${h}, ${s}%, ${l}%)`); });
+                    lightneses.forEach(l => {
+                        const col = `hsl(${h}, ${s}%, ${l}%)`;
+                        const dot = document.createElement('div');
+                        dot.className = 'color-dot';
+                        dot.style.backgroundColor = col;
+                        dot.dataset.color = col;
+                        frag.appendChild(dot);
+                    });
                 });
             });
 
-            colors.forEach(col => {
-                const dot = document.createElement('div');
-                dot.className = 'color-dot';
-                dot.style.backgroundColor = col;
-                dot.onclick = () => {
-                    applyNoteColor(col);
-                    picker.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
-                    dot.classList.add('active');
-                };
-                picker.appendChild(dot);
-            });
+            picker.appendChild(frag);
+            picker.onclick = (e) => {
+                const dot = e.target.closest('.color-dot');
+                if (!dot || !dot.dataset.color) return;
+                applyNoteColor(dot.dataset.color);
+                if (activeNoteColorDot) activeNoteColorDot.classList.remove('active');
+                dot.classList.add('active');
+                activeNoteColorDot = dot;
+            };
         }
 
         function applyNoteColor(color) {
@@ -174,6 +184,7 @@
             const note = officeNotes.find(n => n.id === currentEditingNoteId);
             if (!note || !note.subNotes || note.subNotes.length === 0) return;
 
+            const frag = document.createDocumentFragment();
             note.subNotes.forEach(sn => {
                 const item = document.createElement('div');
                 item.className = 'note-subnote-item';
@@ -188,8 +199,9 @@
                 delBtn.onclick = () => deleteNoteSubNote(sn.id);
                 item.appendChild(span);
                 item.appendChild(delBtn);
-                container.appendChild(item);
+                frag.appendChild(item);
             });
+            container.appendChild(frag);
         }
 
         function addNoteSubNote() {
@@ -249,8 +261,10 @@
                     }
                 }
             }
+            if (typeof flushPendingLocalSaves === 'function') flushPendingLocalSaves(false);
             document.getElementById('note-modal-overlay').style.display = 'none';
             currentEditingNoteId = null;
+            if (typeof syncSparkleModalState === 'function') syncSparkleModalState();
             renderOfficeNotes();
         }
 
